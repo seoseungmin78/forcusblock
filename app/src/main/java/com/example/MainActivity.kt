@@ -1,0 +1,311 @@
+package com.example
+
+import android.Manifest
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.InsightsScreen
+import com.example.ui.screens.SchedulesScreen
+import com.example.ui.screens.StrictModeScreen
+import com.example.ui.theme.FocusBlockTheme
+import com.example.ui.viewmodel.FocusViewModel
+
+const val ROUTE_HOME = "home"
+const val ROUTE_SCHEDULES = "schedules"
+const val ROUTE_STRICT = "strict"
+const val ROUTE_INSIGHTS = "insights"
+
+private data class FocusNavDestination(
+    val route: String,
+    val labelRes: Int,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String
+)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            FocusBlockTheme {
+                FocusBlockAppShell()
+            }
+        }
+    }
+}
+
+@Composable
+private fun FocusBlockAppShell(
+    viewModel: FocusViewModel = viewModel()
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route ?: ROUTE_HOME
+    val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        viewModel.refreshSystemStatusAndUsage()
+    }
+
+    // Refresh live Accessibility/UsageStats permission status whenever returning from Android Settings
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshSystemStatusAndUsage()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(uiState.snackbarMessage) {
+        val msg = uiState.snackbarMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(msg)
+        viewModel.clearSnackbar()
+    }
+
+    val destinations = remember {
+        listOf(
+            FocusNavDestination(
+                route = ROUTE_HOME,
+                labelRes = R.string.nav_quick_block,
+                selectedIcon = Icons.Rounded.Bolt,
+                unselectedIcon = Icons.Outlined.Bolt,
+                testTag = "nav_home"
+            ),
+            FocusNavDestination(
+                route = ROUTE_SCHEDULES,
+                labelRes = R.string.nav_schedules,
+                selectedIcon = Icons.Rounded.Schedule,
+                unselectedIcon = Icons.Outlined.Schedule,
+                testTag = "nav_schedules"
+            ),
+            FocusNavDestination(
+                route = ROUTE_STRICT,
+                labelRes = R.string.nav_strict_mode,
+                selectedIcon = Icons.Rounded.Lock,
+                unselectedIcon = Icons.Outlined.Lock,
+                testTag = "nav_strict"
+            ),
+            FocusNavDestination(
+                route = ROUTE_INSIGHTS,
+                labelRes = R.string.nav_insights,
+                selectedIcon = Icons.Rounded.BarChart,
+                unselectedIcon = Icons.Outlined.BarChart,
+                testTag = "nav_insights"
+            )
+        )
+    }
+
+    val openAccessibilitySettings = {
+        context.startActivity(
+            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+        )
+    }
+
+    val openUsageAccessSettings = {
+        context.startActivity(
+            Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+        )
+    }
+
+    val requestNotifications = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    val previewShield = {
+        val intent = Intent(context, BlockShieldActivity::class.java).apply {
+            putExtra(BlockShieldActivity.EXTRA_APP_NAME, "SNS 앱")
+            putExtra(BlockShieldActivity.EXTRA_RULE_NAME, "빠른 차단 미리보기")
+            putExtra(BlockShieldActivity.EXTRA_DETAIL_TEXT, "집중 타이머가 끝나면 자동으로 차단이 해제됩니다")
+            putExtra(BlockShieldActivity.EXTRA_REMAINING_MILLIS, 25 * 60_000L)
+            putExtra(BlockShieldActivity.EXTRA_MINDFUL_PAUSE, false)
+            putExtra(BlockShieldActivity.EXTRA_IS_PREVIEW, true)
+        }
+        context.startActivity(intent)
+    }
+
+    val navigateTo: (String) -> Unit = { route ->
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useNavRail = maxWidth >= 600.dp
+
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            bottomBar = {
+                if (!useNavRail) {
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 2.dp
+                    ) {
+                        destinations.forEach { dest ->
+                            val selected = currentRoute == dest.route
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { navigateTo(dest.route) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                        contentDescription = stringResource(dest.labelRes)
+                                    )
+                                },
+                                label = { Text(stringResource(dest.labelRes)) },
+                                modifier = Modifier.testTag(dest.testTag)
+                            )
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (useNavRail) {
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    ) {
+                        destinations.forEach { dest ->
+                            val selected = currentRoute == dest.route
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { navigateTo(dest.route) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                        contentDescription = stringResource(dest.labelRes)
+                                    )
+                                },
+                                label = { Text(stringResource(dest.labelRes)) },
+                                modifier = Modifier.testTag(dest.testTag)
+                            )
+                        }
+                    }
+                }
+
+                Box(modifier = Modifier.weight(1f)) {
+                    NavHost(
+                        navController = navController,
+                        startDestination = ROUTE_HOME
+                    ) {
+                        composable(ROUTE_HOME) {
+                            HomeScreen(
+                                uiState = uiState,
+                                appsProvider = viewModel.appsProvider,
+                                onUpdateQuickMode = viewModel::updateQuickBlockMode,
+                                onUpdateQuickApps = viewModel::updateQuickBlockPackages,
+                                onUpdateGlobalAllowlist = viewModel::updateGlobalAllowlist,
+                                onStartQuickBlock = viewModel::startQuickBlock,
+                                onStopQuickBlock = viewModel::stopQuickBlock,
+                                onOpenAccessibilitySettings = openAccessibilitySettings,
+                                onOpenUsageAccessSettings = openUsageAccessSettings,
+                                onRequestNotificationPermission = requestNotifications
+                            )
+                        }
+                        composable(ROUTE_SCHEDULES) {
+                            SchedulesScreen(
+                                uiState = uiState,
+                                appsProvider = viewModel.appsProvider,
+                                onSaveProfile = viewModel::saveProfile,
+                                onToggleProfile = viewModel::toggleProfileEnabled,
+                                onDeleteProfile = viewModel::deleteProfile
+                            )
+                        }
+                        composable(ROUTE_STRICT) {
+                            StrictModeScreen(
+                                uiState = uiState,
+                                onActivateStrictMode = viewModel::activateStrictMode
+                            )
+                        }
+                        composable(ROUTE_INSIGHTS) {
+                            InsightsScreen(
+                                uiState = uiState,
+                                appsProvider = viewModel.appsProvider,
+                                onRefreshUsage = viewModel::refreshSystemStatusAndUsage,
+                                onOpenUsageAccessSettings = openUsageAccessSettings,
+                                onPreviewShield = previewShield
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

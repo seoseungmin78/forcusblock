@@ -1,0 +1,1073 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccessibilityNew
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.data.local.AppListMode
+import com.example.data.repository.InstalledAppsProvider
+import com.example.service.FocusRuleEvaluator
+import com.example.ui.components.AppIconView
+import com.example.ui.components.AppPickerMode
+import com.example.ui.components.AppPickerSheet
+import com.example.ui.components.CountdownArcGauge
+import com.example.ui.theme.CobaltLight
+import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.MintAccent
+import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.StrictAmberLight
+import com.example.ui.viewmodel.FocusUiState
+import kotlin.math.roundToInt
+
+@Composable
+fun HomeScreen(
+    uiState: FocusUiState,
+    appsProvider: InstalledAppsProvider,
+    onUpdateQuickMode: (AppListMode) -> Unit,
+    onUpdateQuickApps: (Set<String>) -> Unit,
+    onUpdateGlobalAllowlist: (Set<String>) -> Unit,
+    onStartQuickBlock: (Int) -> Unit,
+    onStopQuickBlock: () -> Unit,
+    onOpenAccessibilitySettings: () -> Unit,
+    onOpenUsageAccessSettings: () -> Unit,
+    onRequestNotificationPermission: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var selectedMinutes by rememberSaveable { mutableIntStateOf(30) }
+    var showQuickAppPicker by rememberSaveable { mutableStateOf(false) }
+    var showGlobalAllowPicker by rememberSaveable { mutableStateOf(false) }
+
+    val quickMode = uiState.quickBlock.parsedListMode
+    val selectedPackages = uiState.quickBlock.selectedPackages
+    val globalAllowedPackages = uiState.globalAllowlist.allowedPackages
+    val isGlobalLocked = uiState.isStrictModeLocked && uiState.strictMode.lockProfiles
+
+    val installedByPkg = remember(uiState.installedApps) {
+        uiState.installedApps.associateBy { it.packageName }
+    }
+    val selectedAppModels = remember(selectedPackages, installedByPkg) {
+        selectedPackages.map { pkg ->
+            pkg to (installedByPkg[pkg]?.appName ?: appsProvider.getAppLabel(pkg))
+        }
+    }
+    val globalAllowedModels = remember(globalAllowedPackages, installedByPkg) {
+        globalAllowedPackages.map { pkg ->
+            pkg to (installedByPkg[pkg]?.appName ?: appsProvider.getAppLabel(pkg))
+        }
+    }
+
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 640.dp),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            // Header
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = stringResource(R.string.app_name),
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = stringResource(R.string.home_subtitle),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (uiState.isStrictModeLocked) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lock,
+                                    contentDescription = "엄격 모드 활성",
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "엄격 잠금",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Hero Quick Block Card
+            item {
+                QuickBlockHeroCard(
+                    uiState = uiState,
+                    listMode = quickMode,
+                    selectedMinutes = selectedMinutes,
+                    selectedAppsCount = selectedPackages.size,
+                    onSelectMinutes = { selectedMinutes = it },
+                    onStart = { onStartQuickBlock(selectedMinutes) },
+                    onStop = onStopQuickBlock,
+                    onOpenAppPicker = { showQuickAppPicker = true }
+                )
+            }
+
+            // Today Summary Strip
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SummaryMetricTile(
+                        title = stringResource(R.string.summary_blocked_today),
+                        value = "${uiState.todayBlockedAttempts}회",
+                        icon = Icons.Rounded.Shield,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    SummaryMetricTile(
+                        title = stringResource(R.string.summary_active_rules),
+                        value = "${uiState.activeRulesCount}개",
+                        icon = Icons.Rounded.Bolt,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    SummaryMetricTile(
+                        title = stringResource(R.string.summary_screen_time),
+                        value = if (uiState.permissionStatus.usageAccessGranted) {
+                            FocusRuleEvaluator.formatKoreanDuration(uiState.totalTodayScreenTimeMillis)
+                        } else {
+                            stringResource(R.string.summary_permission_needed)
+                        },
+                        icon = Icons.Rounded.BarChart,
+                        tint = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable(enabled = !uiState.permissionStatus.usageAccessGranted) {
+                                onOpenUsageAccessSettings()
+                            }
+                    )
+                }
+            }
+
+            // Selected Quick Block Apps & Mode Switcher Card
+            item {
+                val isAllowlist = quickMode == AppListMode.ALLOWLIST
+                Card(
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isAllowlist) Icons.Rounded.CheckCircle else Icons.Rounded.Apps,
+                                    contentDescription = null,
+                                    tint = if (isAllowlist) {
+                                        MaterialTheme.colorScheme.secondary
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    },
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = if (isAllowlist) {
+                                        stringResource(R.string.quick_block_allowlist_title)
+                                    } else {
+                                        stringResource(R.string.quick_block_apps_title)
+                                    },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            TextButton(
+                                onClick = { showQuickAppPicker = true },
+                                modifier = Modifier.testTag("home_edit_apps_button")
+                            ) {
+                                Text(
+                                    text = if (selectedPackages.isEmpty()) {
+                                        if (isAllowlist) {
+                                            stringResource(R.string.quick_block_select_allowed_apps)
+                                        } else {
+                                            stringResource(R.string.quick_block_select_apps)
+                                        }
+                                    } else {
+                                        "${stringResource(R.string.quick_block_edit_apps)} (${selectedPackages.size})"
+                                    }
+                                )
+                            }
+                        }
+
+                        // Blocklist vs Allowlist Mode Chips
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = !isAllowlist,
+                                onClick = { onUpdateQuickMode(AppListMode.BLOCKLIST) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Block,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = stringResource(R.string.list_mode_blocklist),
+                                        maxLines = 1
+                                    )
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("home_mode_blocklist_chip")
+                            )
+                            FilterChip(
+                                selected = isAllowlist,
+                                onClick = { onUpdateQuickMode(AppListMode.ALLOWLIST) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = stringResource(R.string.list_mode_allowlist),
+                                        maxLines = 1
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    selectedLeadingIconColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("home_mode_allowlist_chip")
+                            )
+                        }
+
+                        if (selectedAppModels.isEmpty()) {
+                            Surface(
+                                color = if (isAllowlist) {
+                                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                },
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { showQuickAppPicker = true }
+                                    .testTag("home_select_apps_empty_card")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Tune,
+                                        contentDescription = null,
+                                        tint = if (isAllowlist) {
+                                            MaterialTheme.colorScheme.secondary
+                                        } else {
+                                            MaterialTheme.colorScheme.primary
+                                        }
+                                    )
+                                    Text(
+                                        text = if (isAllowlist) {
+                                            stringResource(R.string.quick_block_allowlist_empty)
+                                        } else {
+                                            stringResource(R.string.quick_block_no_apps_selected)
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        } else {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                items(selectedAppModels, key = { it.first }) { (pkg, name) ->
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.width(64.dp)
+                                    ) {
+                                        AppIconView(
+                                            packageName = pkg,
+                                            appName = name,
+                                            appsProvider = appsProvider,
+                                            size = 46.dp
+                                        )
+                                        Text(
+                                            text = name,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Global Always-Allowed Apps (Exceptions) Card
+            item {
+                Card(
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.VerifiedUser,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.global_allowlist_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (isGlobalLocked) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Lock,
+                                        contentDescription = "엄격 모드 잠김",
+                                        tint = MaterialTheme.colorScheme.tertiary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            TextButton(
+                                onClick = {
+                                    if (isGlobalLocked) {
+                                        onUpdateGlobalAllowlist(globalAllowedPackages)
+                                    } else {
+                                        showGlobalAllowPicker = true
+                                    }
+                                },
+                                modifier = Modifier.testTag("home_edit_global_allowlist_button")
+                            ) {
+                                Text(
+                                    text = "${stringResource(R.string.global_allowlist_edit)} (${globalAllowedPackages.size})"
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = stringResource(R.string.global_allowlist_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        if (globalAllowedModels.isEmpty()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        if (isGlobalLocked) {
+                                            onUpdateGlobalAllowlist(globalAllowedPackages)
+                                        } else {
+                                            showGlobalAllowPicker = true
+                                        }
+                                    }
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.global_allowlist_empty),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(14.dp)
+                                )
+                            }
+                        } else {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                items(globalAllowedModels, key = { it.first }) { (pkg, name) ->
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.width(64.dp)
+                                    ) {
+                                        AppIconView(
+                                            packageName = pkg,
+                                            appName = name,
+                                            appsProvider = appsProvider,
+                                            size = 42.dp
+                                        )
+                                        Text(
+                                            text = name,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Permissions Readiness Card
+            item {
+                PermissionReadinessCard(
+                    accessibilityEnabled = uiState.permissionStatus.accessibilityEnabled,
+                    usageAccessGranted = uiState.permissionStatus.usageAccessGranted,
+                    notificationsGranted = uiState.permissionStatus.notificationsGranted,
+                    onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+                    onOpenUsageAccessSettings = onOpenUsageAccessSettings,
+                    onRequestNotificationPermission = onRequestNotificationPermission
+                )
+            }
+
+            item { Spacer(modifier = Modifier.height(12.dp)) }
+        }
+    }
+
+    if (showQuickAppPicker) {
+        AppPickerSheet(
+            installedApps = uiState.installedApps,
+            isLoadingApps = uiState.isLoadingApps,
+            initialSelection = selectedPackages,
+            appsProvider = appsProvider,
+            mode = if (quickMode == AppListMode.ALLOWLIST) {
+                AppPickerMode.ALLOWLIST
+            } else {
+                AppPickerMode.BLOCKLIST
+            },
+            globalAllowedPackages = globalAllowedPackages,
+            onDismiss = { showQuickAppPicker = false },
+            onConfirm = { newSelection ->
+                onUpdateQuickApps(newSelection)
+                showQuickAppPicker = false
+            }
+        )
+    }
+
+    if (showGlobalAllowPicker) {
+        AppPickerSheet(
+            installedApps = uiState.installedApps,
+            isLoadingApps = uiState.isLoadingApps,
+            initialSelection = globalAllowedPackages,
+            appsProvider = appsProvider,
+            mode = AppPickerMode.GLOBAL_EXCEPTIONS,
+            onDismiss = { showGlobalAllowPicker = false },
+            onConfirm = { newSelection ->
+                onUpdateGlobalAllowlist(newSelection)
+                showGlobalAllowPicker = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun QuickBlockHeroCard(
+    uiState: FocusUiState,
+    listMode: AppListMode,
+    selectedMinutes: Int,
+    selectedAppsCount: Int,
+    onSelectMinutes: (Int) -> Unit,
+    onStart: () -> Unit,
+    onStop: () -> Unit,
+    onOpenAppPicker: () -> Unit
+) {
+    val isRunning = uiState.isQuickBlockRunning
+    val isAllowlist = listMode == AppListMode.ALLOWLIST
+    val lockedByStrict = isRunning && uiState.isStrictModeLocked && uiState.strictMode.lockQuickBlock
+    val presets = listOf(15, 30, 60, 120)
+
+    Card(
+        shape = RoundedCornerShape(26.dp),
+        colors = CardDefaults.cardColors(containerColor = ObsidianBg),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Image(
+                painter = painterResource(id = R.drawable.img_focus_shield_banner_1797210964887),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alpha = if (isRunning) 0.55f else 0.35f,
+                modifier = Modifier.matchParentSize()
+            )
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                ObsidianBg.copy(alpha = 0.55f),
+                                ObsidianBg.copy(alpha = 0.88f)
+                            )
+                        )
+                    )
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                // Status Pill
+                Surface(
+                    color = if (isRunning || isAllowlist) {
+                        MintAccent.copy(alpha = 0.18f)
+                    } else {
+                        Color.White.copy(alpha = 0.1f)
+                    },
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.border(
+                        1.dp,
+                        if (isRunning || isAllowlist) {
+                            MintAccent.copy(alpha = 0.45f)
+                        } else {
+                            Color.White.copy(alpha = 0.15f)
+                        },
+                        RoundedCornerShape(999.dp)
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(if (isRunning || isAllowlist) MintAccent else CobaltLight)
+                        )
+                        Text(
+                            text = when {
+                                isRunning && isAllowlist -> "허용 목록 집중 차단 실행 중"
+                                isRunning -> stringResource(R.string.quick_block_active_badge)
+                                isAllowlist -> "허용 목록 모드 · 예외 외 전체 차단"
+                                else -> stringResource(R.string.quick_block_ready_badge)
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (isRunning || isAllowlist) MintAccent else Color.White
+                        )
+                    }
+                }
+
+                if (isRunning) {
+                    CountdownArcGauge(
+                        progress = uiState.quickBlockProgress,
+                        accentStart = if (isAllowlist) MintAccent else CobaltLight,
+                        accentEnd = if (isAllowlist) CobaltLight else MintAccent,
+                        trackColor = Color.White.copy(alpha = 0.12f),
+                        size = 186.dp,
+                        strokeWidth = 12.dp
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = FocusRuleEvaluator.formatDurationHms(uiState.quickBlockRemainingMillis),
+                                style = MaterialTheme.typography.displaySmall.copy(
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = Color.White
+                            )
+                            Text(
+                                text = if (isAllowlist) {
+                                    "허용 외 전체 차단 중"
+                                } else {
+                                    "${selectedAppsCount}개 앱 보호 중"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MintAccent
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = onStop,
+                        enabled = !lockedByStrict,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("quick_block_stop_button"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color.White.copy(alpha = 0.16f),
+                            contentColor = Color.White,
+                            disabledContainerColor = StrictAmberLight.copy(alpha = 0.2f),
+                            disabledContentColor = StrictAmberLight
+                        )
+                    ) {
+                        Icon(
+                            imageVector = if (lockedByStrict) Icons.Rounded.Lock else Icons.Rounded.Stop,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (lockedByStrict) {
+                                stringResource(R.string.quick_block_locked_by_strict)
+                            } else {
+                                stringResource(R.string.quick_block_stop)
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                } else {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = FocusRuleEvaluator.formatKoreanDuration(selectedMinutes * 60_000L),
+                            style = MaterialTheme.typography.displayLarge.copy(
+                                fontFamily = JetBrainsMonoFamily,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = Color.White
+                        )
+                        Text(
+                            text = stringResource(R.string.quick_block_duration_title),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.7f)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        presets.forEach { mins ->
+                            val isPicked = selectedMinutes == mins
+                            val label = if (mins >= 60) "${mins / 60}시간" else "${mins}분"
+                            FilterChip(
+                                selected = isPicked,
+                                onClick = { onSelectMinutes(mins) },
+                                label = {
+                                    Text(
+                                        text = label,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        textAlign = TextAlign.Center,
+                                        fontWeight = if (isPicked) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = Color.White.copy(alpha = 0.08f),
+                                    labelColor = Color.White.copy(alpha = 0.85f),
+                                    selectedContainerColor = CobaltLight.copy(alpha = 0.35f),
+                                    selectedLabelColor = Color.White
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = isPicked,
+                                    borderColor = Color.White.copy(alpha = 0.16f),
+                                    selectedBorderColor = MintAccent
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("quick_preset_${mins}m")
+                            )
+                        }
+                    }
+
+                    Slider(
+                        value = selectedMinutes.toFloat(),
+                        onValueChange = { onSelectMinutes(((it / 5f).roundToInt() * 5).coerceIn(5, 180)) },
+                        valueRange = 5f..180f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = MintAccent,
+                            activeTrackColor = CobaltLight,
+                            inactiveTrackColor = Color.White.copy(alpha = 0.18f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (!isAllowlist && selectedAppsCount == 0) {
+                            OutlinedButton(
+                                onClick = onOpenAppPicker,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(54.dp)
+                                    .testTag("quick_block_pick_first_button"),
+                                shape = RoundedCornerShape(16.dp),
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    MintAccent.copy(alpha = 0.7f)
+                                )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Apps,
+                                    contentDescription = null,
+                                    tint = MintAccent
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = stringResource(R.string.quick_block_select_apps),
+                                    color = Color.White,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        } else {
+                            val buttonLabel = if (isAllowlist) {
+                                if (selectedAppsCount > 0) {
+                                    "빠른 차단 시작 (허용 ${selectedAppsCount}개 외 전체)"
+                                } else {
+                                    "빠른 차단 시작 (공통 예외 외 전체)"
+                                }
+                            } else {
+                                "${stringResource(R.string.quick_block_start)} (${selectedAppsCount}개 앱)"
+                            }
+                            Button(
+                                onClick = onStart,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(54.dp)
+                                    .testTag("quick_block_start_button"),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isAllowlist) MintAccent else CobaltLight,
+                                    contentColor = Color(0xFF061533)
+                                )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = buttonLabel,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SummaryMetricTile(
+    title: String,
+    value: String,
+    icon: ImageVector,
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(tint.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun PermissionReadinessCard(
+    accessibilityEnabled: Boolean,
+    usageAccessGranted: Boolean,
+    notificationsGranted: Boolean,
+    onOpenAccessibilitySettings: () -> Unit,
+    onOpenUsageAccessSettings: () -> Unit,
+    onRequestNotificationPermission: () -> Unit
+) {
+    val allGranted = accessibilityEnabled && usageAccessGranted && notificationsGranted
+
+    Card(
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (allGranted) {
+                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+            } else {
+                MaterialTheme.colorScheme.surface
+            }
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (allGranted) 0.dp else 1.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = if (allGranted) Icons.Rounded.CheckCircle else Icons.Rounded.Shield,
+                    contentDescription = null,
+                    tint = if (allGranted) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = if (allGranted) {
+                        stringResource(R.string.perm_all_ready)
+                    } else {
+                        stringResource(R.string.perm_section_title)
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
+            AnimatedVisibility(visible = !allGranted) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PermissionRowItem(
+                        icon = Icons.Rounded.AccessibilityNew,
+                        title = stringResource(R.string.perm_accessibility_title),
+                        description = stringResource(R.string.perm_accessibility_desc),
+                        granted = accessibilityEnabled,
+                        testTag = "perm_accessibility_button",
+                        onEnableClick = onOpenAccessibilitySettings
+                    )
+                    PermissionRowItem(
+                        icon = Icons.Rounded.BarChart,
+                        title = stringResource(R.string.perm_usage_title),
+                        description = stringResource(R.string.perm_usage_desc),
+                        granted = usageAccessGranted,
+                        testTag = "perm_usage_button",
+                        onEnableClick = onOpenUsageAccessSettings
+                    )
+                    PermissionRowItem(
+                        icon = Icons.Rounded.NotificationsActive,
+                        title = stringResource(R.string.perm_notification_title),
+                        description = stringResource(R.string.perm_notification_desc),
+                        granted = notificationsGranted,
+                        testTag = "perm_notification_button",
+                        onEnableClick = onRequestNotificationPermission
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PermissionRowItem(
+    icon: ImageVector,
+    title: String,
+    description: String,
+    granted: Boolean,
+    testTag: String,
+    onEnableClick: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (granted) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(22.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (granted) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = RoundedCornerShape(999.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.perm_granted),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            } else {
+                Button(
+                    onClick = onEnableClick,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.testTag(testTag)
+                ) {
+                    Text(
+                        text = stringResource(R.string.perm_action_enable),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+        }
+    }
+}

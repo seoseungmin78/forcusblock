@@ -1,0 +1,6 @@
+{
+  "name": "포커스블록",
+  "description": "방해되는 앱을 시간 예약, 일일 사용 제한, 빠른 차단, 엄격 모드로 제어하는 디지털 웰빙 앱 차단기",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
