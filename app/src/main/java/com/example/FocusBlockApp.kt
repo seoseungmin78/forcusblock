@@ -5,6 +5,7 @@ import com.example.data.local.AppDatabase
 import com.example.data.repository.FocusRepository
 import com.example.data.repository.InstalledAppsProvider
 import com.example.data.repository.UsageStatsProvider
+import com.example.service.BlockEnforcementEngine
 import com.example.service.FocusNotificationHelper
 
 class FocusBlockApp : Application() {
@@ -18,6 +19,8 @@ class FocusBlockApp : Application() {
         private set
     lateinit var notificationHelper: FocusNotificationHelper
         private set
+    lateinit var enforcementEngine: BlockEnforcementEngine
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -27,5 +30,6 @@ class FocusBlockApp : Application() {
         usageStatsProvider = UsageStatsProvider(this, appsProvider)
         notificationHelper = FocusNotificationHelper(this)
         notificationHelper.ensureChannel()
+        enforcementEngine = BlockEnforcementEngine(this)
     }
 }

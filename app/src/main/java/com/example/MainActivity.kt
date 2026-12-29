@@ -2,6 +2,7 @@ package com.example
 
 import android.Manifest
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -57,6 +58,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.ui.components.PermissionSetupDialog
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.InsightsScreen
 import com.example.ui.screens.SchedulesScreen
@@ -107,7 +109,7 @@ private fun FocusBlockAppShell(
         viewModel.refreshSystemStatusAndUsage()
     }
 
-    // Refresh live Accessibility/UsageStats permission status whenever returning from Android Settings
+    // Refresh live Accessibility / UsageStats / Overlay permission status whenever returning from Settings
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -158,19 +160,70 @@ private fun FocusBlockAppShell(
     }
 
     val openAccessibilitySettings = {
-        context.startActivity(
-            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            }
-        )
+        runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+            )
+        }
+        Unit
     }
 
     val openUsageAccessSettings = {
-        context.startActivity(
-            Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        val pkgUri = Uri.parse("package:${context.packageName}")
+        val openedDirect = runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, pkgUri).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+            )
+        }.isSuccess
+        if (!openedDirect) {
+            runCatching {
+                context.startActivity(
+                    Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                    }
+                )
             }
-        )
+        }
+        Unit
+    }
+
+    val openOverlayPermissionSettings = {
+        val pkgUri = Uri.parse("package:${context.packageName}")
+        val openedDirect = runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pkgUri).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+            )
+        }.isSuccess
+        if (!openedDirect) {
+            runCatching {
+                context.startActivity(
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                    }
+                )
+            }
+        }
+        Unit
+    }
+
+    val openAppDetailsSettings = {
+        runCatching {
+            context.startActivity(
+                Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:${context.packageName}")
+                ).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+            )
+        }
+        Unit
     }
 
     val requestNotifications = {
@@ -199,6 +252,19 @@ private fun FocusBlockAppShell(
             launchSingleTop = true
             restoreState = true
         }
+    }
+
+    if (uiState.showPermissionDialog) {
+        PermissionSetupDialog(
+            status = uiState.permissionStatus,
+            onOpenUsageAccessSettings = openUsageAccessSettings,
+            onOpenOverlayPermissionSettings = openOverlayPermissionSettings,
+            onRequestNotificationPermission = requestNotifications,
+            onOpenAccessibilitySettings = openAccessibilitySettings,
+            onOpenAppDetailsSettings = openAppDetailsSettings,
+            onTestOverlayNow = viewModel::runLiveOverlaySelfTest,
+            onDismiss = viewModel::dismissPermissionDialog
+        )
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -276,7 +342,10 @@ private fun FocusBlockAppShell(
                                 onStopQuickBlock = viewModel::stopQuickBlock,
                                 onOpenAccessibilitySettings = openAccessibilitySettings,
                                 onOpenUsageAccessSettings = openUsageAccessSettings,
-                                onRequestNotificationPermission = requestNotifications
+                                onOpenOverlayPermissionSettings = openOverlayPermissionSettings,
+                                onRequestNotificationPermission = requestNotifications,
+                                onOpenPermissionDialog = viewModel::openPermissionDialog,
+                                onRunOverlaySelfTest = viewModel::runLiveOverlaySelfTest
                             )
                         }
                         composable(ROUTE_SCHEDULES) {

@@ -10,6 +10,7 @@ import com.example.data.local.BlockProfileEntity
 import com.example.data.local.BlockTriggerType
 import com.example.service.BlockShieldOverlayManager
 import com.example.service.FocusBlockAccessibilityService
+import com.example.service.FocusGuardForegroundService
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -25,9 +26,9 @@ import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 
 /**
- * End-to-end virtual Android (Robolectric API 36) verification suite for FocusBlock's
- * real AccessibilityService, Room persistence, TYPE_ACCESSIBILITY_OVERLAY shield,
- * and GLOBAL_ACTION_HOME enforcement.
+ * End-to-end virtual Android 16 (Robolectric API 36) verification suite covering BOTH engines:
+ * - Engine 1: FocusBlockAccessibilityService (instant window events + GLOBAL_ACTION_HOME)
+ * - Engine 2: FocusGuardForegroundService (UsageStats polling + TYPE_APPLICATION_OVERLAY without Accessibility)
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -42,7 +43,6 @@ class FocusBlockingRobolectricTest {
         val controller = Robolectric.buildService(FocusBlockAccessibilityService::class.java).create()
         service = controller.get()
 
-        // Invoke onServiceConnected via reflection (protected AccessibilityService lifecycle callback)
         val connectMethod = FocusBlockAccessibilityService::class.java.getDeclaredMethod("onServiceConnected")
         connectMethod.isAccessible = true
         connectMethod.invoke(service)
@@ -52,34 +52,29 @@ class FocusBlockingRobolectricTest {
     @After
     fun tearDown() {
         service.onDestroy()
+        app.enforcementEngine.overlayManager.dismiss()
         Shadows.shadowOf(Looper.getMainLooper()).idle()
         AppDatabase.resetForTesting()
     }
 
     @Test(timeout = 15_000)
     fun quickBlock_blocklist_blocksTargetApp_showsOverlay_ejectsHome_andLogsEvent() = runBlocking {
-        // 1. Configure Quick Block (Blocklist) targeting YouTube
         app.repository.startQuickBlock(
             durationMillis = 30 * 60_000L,
             packages = setOf("com.google.android.youtube"),
             listMode = AppListMode.BLOCKLIST
         )
 
-        // 2. Simulate opening an allowed app (Calculator) -> must NOT block
         val allowedBlocked = service.evaluateAndEnforce("com.android.calculator2")
         Shadows.shadowOf(Looper.getMainLooper()).idle()
         assertFalse("Unselected app should not be blocked", allowedBlocked)
         assertFalse("Overlay should not appear for allowed app", service.overlayManager.isShowing)
 
-        // 3. Simulate opening YouTube via real AccessibilityEvent -> MUST block
         val blocked = service.evaluateAndEnforce("com.google.android.youtube")
         Shadows.shadowOf(Looper.getMainLooper()).idle()
 
         assertTrue("Selected app must be blocked", blocked)
-        assertTrue(
-            "TYPE_ACCESSIBILITY_OVERLAY shield must be attached to WindowManager",
-            service.overlayManager.isShowing
-        )
+        assertTrue("Blocking overlay must be attached", service.overlayManager.isShowing)
 
         val performedActions = Shadows.shadowOf(service).globalActionsPerformed
         assertTrue(
@@ -93,14 +88,12 @@ class FocusBlockingRobolectricTest {
             events.any { it.packageName == "com.google.android.youtube" && it.ruleName == "빠른 차단" }
         )
 
-        // 4. Dismiss overlay cleanly
         service.overlayManager.dismiss()
         assertFalse("Overlay should detach cleanly after dismiss", service.overlayManager.isShowing)
     }
 
     @Test(timeout = 15_000)
     fun quickBlock_allowlist_blocksUnlisted_andRespectsGlobalAlwaysAllowed() = runBlocking {
-        // Save global always-allowed Dialer + Allowlist Quick Block allowing Keep only
         app.repository.saveGlobalAllowlist(setOf("com.android.dialer"))
         app.repository.startQuickBlock(
             durationMillis = 30 * 60_000L,
@@ -108,14 +101,11 @@ class FocusBlockingRobolectricTest {
             listMode = AppListMode.ALLOWLIST
         )
 
-        // Wait briefly for Flow snapshots to sync
-        Thread.sleep(100)
-
-        // Listed allowlist app -> NOT blocked
         assertFalse(service.evaluateAndEnforce("com.google.android.keep"))
-        // Global always-allowed app -> NOT blocked
         assertFalse(service.evaluateAndEnforce("com.android.dialer"))
-        // Unlisted app (Instagram) -> MUST be blocked
+        // Samsung One UI Home launcher must NEVER be blocked even in ALLOWLIST mode
+        assertFalse(service.evaluateAndEnforce("com.sec.android.app.launcher"))
+
         val blocked = service.evaluateAndEnforce("com.instagram.android")
         Shadows.shadowOf(Looper.getMainLooper()).idle()
 
@@ -140,9 +130,7 @@ class FocusBlockingRobolectricTest {
                 endMinute = 59
             )
         )
-        Thread.sleep(100)
 
-        // Fire real AccessibilityEvent for TikTok
         val openEvent = AccessibilityEvent().apply {
             eventType = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
             packageName = "com.zhiliaoapp.musically"
@@ -156,39 +144,74 @@ class FocusBlockingRobolectricTest {
         Shadows.shadowOf(Looper.getMainLooper()).idle()
 
         assertTrue("Overlay must appear after real TYPE_WINDOW_STATE_CHANGED event", service.overlayManager.isShowing)
-        assertEquals("com.zhiliaoapp.musically", FocusBlockAccessibilityService.lastDetectedPackageFlow.value)
+        assertEquals("com.zhiliaoapp.musically", app.enforcementEngine.lastDetectedPackageFlow.value)
 
-        // Returning to FocusBlock resets debounce so immediate re-open is blocked again
+        // Returning to Samsung Launcher resets debounce so immediate re-open is blocked again
         val returnEvent = AccessibilityEvent().apply {
             eventType = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-            packageName = app.packageName
+            packageName = "com.sec.android.app.launcher"
         }
         service.onAccessibilityEvent(returnEvent)
         service.overlayManager.dismiss()
 
         val reBlocked = service.evaluateAndEnforce("com.zhiliaoapp.musically")
         Shadows.shadowOf(Looper.getMainLooper()).idle()
-        assertTrue("Re-opening blocked app immediately after returning must be blocked again", reBlocked)
+        assertTrue("Re-opening blocked app immediately after Home must be blocked again", reBlocked)
         assertTrue(service.overlayManager.isShowing)
+    }
+
+    @Test(timeout = 15_000)
+    fun foregroundWatchdogService_blocksAppEvenWhenAccessibilityIsCompletelyOff() = runBlocking {
+        // Disconnect AccessibilityService completely to simulate sideloaded Restricted Settings state
+        service.onDestroy()
+        assertFalse(FocusBlockAccessibilityService.isConnectedFlow.value)
+
+        app.repository.startQuickBlock(
+            durationMillis = 30 * 60_000L,
+            packages = setOf("com.google.android.youtube"),
+            listMode = AppListMode.BLOCKLIST
+        )
+
+        val guardController = Robolectric.buildService(FocusGuardForegroundService::class.java).create()
+        val guardService = guardController.get()
+        guardService.foregroundPackageProviderOverride = { "com.google.android.youtube" }
+
+        val shouldKeepRunning = guardService.pollOnce(app = app, powerManager = null)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue("Watchdog must keep running while Quick Block is active", shouldKeepRunning)
+        assertTrue(
+            "Overlay shield MUST attach via Foreground Watchdog even when Accessibility is OFF",
+            app.enforcementEngine.overlayManager.isShowing
+        )
+        assertEquals("포그라운드 감시", app.enforcementEngine.lastEngineSourceFlow.value)
+
+        val events = app.repository.recentBlockEvents.first()
+        assertTrue(
+            "Watchdog block event must be logged in Room DB",
+            events.any { it.packageName == "com.google.android.youtube" }
+        )
+
+        guardService.onDestroy()
     }
 
     @Test(timeout = 15_000)
     fun overlayManager_homeButtonDismissesShieldAndTriggersCallback() {
         var homeClicked = false
-        val manager = BlockShieldOverlayManager(service)
+        val manager = BlockShieldOverlayManager(app)
         manager.show(
             appName = "YouTube",
             ruleName = "빠른 차단",
             detailText = "집중 시간입니다",
             remainingMillis = 60_000L,
             enforceMindfulPause = false,
+            accessibilityContext = service,
             onGoHome = { homeClicked = true },
             onOpenFocusBlock = {}
         )
         Shadows.shadowOf(Looper.getMainLooper()).idle()
         assertTrue(manager.isShowing)
 
-        // Simulate tapping Go Home button on the overlay
         val field = BlockShieldOverlayManager::class.java.getDeclaredField("overlayView")
         field.isAccessible = true
         val rootView = field.get(manager) as android.view.View

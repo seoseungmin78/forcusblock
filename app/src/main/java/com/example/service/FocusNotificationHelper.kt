@@ -116,6 +116,28 @@ class FocusNotificationHelper(private val context: Context) {
         NotificationManagerCompat.from(context).notify(NOTIF_ID_BLOCK_ALERT, notification)
     }
 
+    fun buildGuardServiceNotification(statusDetail: String): android.app.Notification {
+        ensureChannel()
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            2,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("포커스블록 실시간 감시 중")
+            .setContentText(statusDetail)
+            .setOngoing(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setContentIntent(pendingIntent)
+            .build()
+    }
+
     fun cancelQuickBlockNotification() {
         NotificationManagerCompat.from(context).cancel(NOTIF_ID_QUICK_BLOCK)
     }
@@ -125,5 +147,6 @@ class FocusNotificationHelper(private val context: Context) {
         private const val CHANNEL_BLOCK_ALERT = "focus_block_alerts"
         private const val NOTIF_ID_QUICK_BLOCK = 1001
         private const val NOTIF_ID_BLOCK_ALERT = 1002
+        const val NOTIF_ID_GUARD_SERVICE = 1003
     }
 }

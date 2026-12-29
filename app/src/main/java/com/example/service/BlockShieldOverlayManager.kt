@@ -1,38 +1,48 @@
 package com.example.service
 
+import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.view.setPadding
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Displays a full-screen blocking shield using [WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY].
+ * Displays a full-screen blocking shield overlay using the strongest available window type:
+ * 1. TYPE_APPLICATION_OVERLAY when SYSTEM_ALERT_WINDOW is granted (works from Foreground Service
+ *    AND AccessibilityService, completely immune to Android 14-16 BAL restrictions).
+ * 2. TYPE_ACCESSIBILITY_OVERLAY when invoked with an active AccessibilityService context.
  *
- * Unlike background startActivity(), TYPE_ACCESSIBILITY_OVERLAY:
- * - Requires NO extra SYSTEM_ALERT_WINDOW permission (built into AccessibilityService).
- * - Is completely immune to Android 14/15/16 Background Activity Launch (BAL) restrictions.
- * - Covers the blocked app immediately (<50ms) on Samsung One UI and stock Android alike.
+ * Always obtains WindowManager lazily at show() time so the window token is valid after
+ * AccessibilityService.onServiceConnected().
  */
-class BlockShieldOverlayManager(private val serviceContext: Context) {
+class BlockShieldOverlayManager(private val appContext: Context) {
 
-    private val windowManager =
-        serviceContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var overlayView: View? = null
+    private var attachedWindowManager: WindowManager? = null
     private var countdownRunnable: Runnable? = null
+
+    private val _lastErrorFlow = MutableStateFlow<String?>(null)
+    val lastErrorFlow: StateFlow<String?> = _lastErrorFlow.asStateFlow()
 
     val isShowing: Boolean
         get() = overlayView != null
@@ -43,74 +53,124 @@ class BlockShieldOverlayManager(private val serviceContext: Context) {
         detailText: String,
         remainingMillis: Long,
         enforceMindfulPause: Boolean,
+        accessibilityContext: AccessibilityService? = null,
         onGoHome: () -> Unit,
         onOpenFocusBlock: () -> Unit
-    ) {
+    ): Boolean {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             mainHandler.post {
                 show(
-                    appName,
-                    ruleName,
-                    detailText,
-                    remainingMillis,
-                    enforceMindfulPause,
-                    onGoHome,
-                    onOpenFocusBlock
+                    appName = appName,
+                    ruleName = ruleName,
+                    detailText = detailText,
+                    remainingMillis = remainingMillis,
+                    enforceMindfulPause = enforceMindfulPause,
+                    accessibilityContext = accessibilityContext,
+                    onGoHome = onGoHome,
+                    onOpenFocusBlock = onOpenFocusBlock
                 )
             }
-            return
+            return true
         }
 
         dismiss()
 
-        val view = buildShieldView(
-            appName = appName,
-            ruleName = ruleName,
-            detailText = detailText,
-            initialRemainingMillis = remainingMillis,
-            enforceMindfulPause = enforceMindfulPause,
-            onGoHome = {
-                dismiss()
-                onGoHome()
-            },
-            onOpenFocusBlock = {
-                dismiss()
-                onOpenFocusBlock()
+        val canDrawAppOverlay = runCatching { Settings.canDrawOverlays(appContext) }.getOrDefault(false)
+
+        // Build ordered attempts: prefer TYPE_APPLICATION_OVERLAY if granted (most reliable on One UI),
+        // fall back to TYPE_ACCESSIBILITY_OVERLAY when an AccessibilityService context is available.
+        val attempts = buildList {
+            if (canDrawAppOverlay) {
+                add(appContext to WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
             }
-        )
-
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.CENTER
+            if (accessibilityContext != null) {
+                add(accessibilityContext to WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+            }
+            if (!canDrawAppOverlay && accessibilityContext == null) {
+                // Best-effort attempt (also exercised in Robolectric where canDrawOverlays may default false)
+                add(appContext to WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+            }
         }
 
-        runCatching {
-            windowManager.addView(view, params)
-            overlayView = view
-        }.onFailure { err ->
-            Log.e(TAG, "Failed to attach TYPE_ACCESSIBILITY_OVERLAY shield", err)
+        var lastException: Throwable? = null
+        for ((ctx, windowType) in attempts) {
+            val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: continue
+            val view = buildShieldView(
+                ctx = ctx,
+                appName = appName,
+                ruleName = ruleName,
+                detailText = detailText,
+                initialRemainingMillis = remainingMillis,
+                enforceMindfulPause = enforceMindfulPause,
+                onGoHome = {
+                    dismiss()
+                    onGoHome()
+                },
+                onOpenFocusBlock = {
+                    dismiss()
+                    onOpenFocusBlock()
+                }
+            )
+            val params = buildLayoutParams(windowType)
+            val added = runCatching {
+                wm.addView(view, params)
+                overlayView = view
+                attachedWindowManager = wm
+                _lastErrorFlow.value = null
+            }
+            if (added.isSuccess) {
+                Log.i(TAG, "Attached blocking overlay (type=$windowType) for $appName")
+                return true
+            } else {
+                lastException = added.exceptionOrNull()
+                Log.w(TAG, "Overlay attach failed for type=$windowType: ${lastException?.message}")
+            }
         }
+
+        _lastErrorFlow.value = lastException?.message ?: "오버레이 표시 권한이 필요합니다"
+        return false
     }
 
     fun dismiss() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { dismiss() }
+            return
+        }
         countdownRunnable?.let { mainHandler.removeCallbacks(it) }
         countdownRunnable = null
         val current = overlayView ?: return
+        val wm = attachedWindowManager
+            ?: (appContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)
         overlayView = null
-        runCatching {
-            windowManager.removeViewImmediate(current)
-        }.onFailure {
-            runCatching { windowManager.removeView(current) }
+        attachedWindowManager = null
+        if (wm != null) {
+            runCatching {
+                wm.removeViewImmediate(current)
+            }.onFailure {
+                runCatching { wm.removeView(current) }
+            }
+        }
+    }
+
+    private fun buildLayoutParams(windowType: Int): WindowManager.LayoutParams {
+        return WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            windowType,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.CENTER
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
         }
     }
 
     private fun buildShieldView(
+        ctx: Context,
         appName: String,
         ruleName: String,
         detailText: String,
@@ -119,14 +179,24 @@ class BlockShieldOverlayManager(private val serviceContext: Context) {
         onGoHome: () -> Unit,
         onOpenFocusBlock: () -> Unit
     ): View {
-        val ctx = serviceContext
-        val root = LinearLayout(ctx).apply {
+        val root = object : LinearLayout(ctx) {
+            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                if (event.keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
+                    if (!enforceMindfulPause) {
+                        onGoHome()
+                    }
+                    return true
+                }
+                return super.dispatchKeyEvent(event)
+            }
+        }.apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setBackgroundColor(Color.parseColor("#F50B111E"))
-            setPadding(dp(28))
+            setPadding(dp(ctx, 28))
             isClickable = true
             isFocusable = true
+            isFocusableInTouchMode = true
         }
 
         // Top badge
@@ -135,14 +205,14 @@ class BlockShieldOverlayManager(private val serviceContext: Context) {
             setTextColor(Color.parseColor("#34D399"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setTypeface(typeface, Typeface.BOLD)
-            setPadding(dp(16), dp(8), dp(16), dp(8))
+            setPadding(dp(ctx, 16), dp(ctx, 8), dp(ctx, 16), dp(ctx, 8))
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#2934D399"))
-                setStroke(dp(1), Color.parseColor("#6634D399"))
-                cornerRadius = dp(999).toFloat()
+                setStroke(dp(ctx, 1), Color.parseColor("#6634D399"))
+                cornerRadius = dp(ctx, 999).toFloat()
             }
         }
-        root.addView(badge, wrapParams(bottomMargin = dp(28)))
+        root.addView(badge, wrapParams(bottomMargin = dp(ctx, 28)))
 
         // Headline
         val title = TextView(ctx).apply {
@@ -152,7 +222,7 @@ class BlockShieldOverlayManager(private val serviceContext: Context) {
             setTypeface(typeface, Typeface.BOLD)
             gravity = Gravity.CENTER
         }
-        root.addView(title, wrapParams(bottomMargin = dp(10)))
+        root.addView(title, wrapParams(bottomMargin = dp(ctx, 10)))
 
         val subtitle = TextView(ctx).apply {
             text = "지금은 집중하는 시간입니다"
@@ -160,17 +230,17 @@ class BlockShieldOverlayManager(private val serviceContext: Context) {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             gravity = Gravity.CENTER
         }
-        root.addView(subtitle, wrapParams(bottomMargin = dp(24)))
+        root.addView(subtitle, wrapParams(bottomMargin = dp(ctx, 24)))
 
         // Info card
         val card = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(dp(22))
+            setPadding(dp(ctx, 22))
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#E6131C2E"))
-                setStroke(dp(1), Color.parseColor("#29FFFFFF"))
-                cornerRadius = dp(20).toFloat()
+                setStroke(dp(ctx, 1), Color.parseColor("#29FFFFFF"))
+                cornerRadius = dp(ctx, 20).toFloat()
             }
         }
 
@@ -181,7 +251,7 @@ class BlockShieldOverlayManager(private val serviceContext: Context) {
             setTypeface(typeface, Typeface.BOLD)
             gravity = Gravity.CENTER
         }
-        card.addView(ruleView, wrapParams(bottomMargin = dp(8)))
+        card.addView(ruleView, wrapParams(bottomMargin = dp(ctx, 8)))
 
         val timerView = TextView(ctx).apply {
             text = if (initialRemainingMillis > 0L) {
@@ -196,7 +266,7 @@ class BlockShieldOverlayManager(private val serviceContext: Context) {
             setTypeface(typeface, Typeface.BOLD)
             gravity = Gravity.CENTER
         }
-        card.addView(timerView, wrapParams(bottomMargin = dp(8)))
+        card.addView(timerView, wrapParams(bottomMargin = dp(ctx, 8)))
 
         val detailView = TextView(ctx).apply {
             text = detailText
@@ -212,11 +282,10 @@ class BlockShieldOverlayManager(private val serviceContext: Context) {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                bottomMargin = dp(28)
+                bottomMargin = dp(ctx, 28)
             }
         )
 
-        // Primary Home CTA button
         var remainingMs = initialRemainingMillis
         var pauseSeconds = if (enforceMindfulPause) 10 else 0
 
@@ -226,10 +295,10 @@ class BlockShieldOverlayManager(private val serviceContext: Context) {
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             setTypeface(typeface, Typeface.BOLD)
-            minHeight = dp(54)
+            minHeight = dp(ctx, 54)
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#2558FF"))
-                cornerRadius = dp(16).toFloat()
+                cornerRadius = dp(ctx, 16).toFloat()
             }
             isEnabled = pauseSeconds == 0
             text = if (pauseSeconds > 0) "심호흡 대기 중 (${pauseSeconds}초)" else "홈 화면으로 돌아가기"
@@ -241,7 +310,7 @@ class BlockShieldOverlayManager(private val serviceContext: Context) {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                bottomMargin = dp(12)
+                bottomMargin = dp(ctx, 12)
             }
         )
 
@@ -251,11 +320,11 @@ class BlockShieldOverlayManager(private val serviceContext: Context) {
             text = "포커스블록 열기"
             setTextColor(Color.parseColor("#E6FFFFFF"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            minHeight = dp(48)
+            minHeight = dp(ctx, 48)
             background = GradientDrawable().apply {
                 setColor(Color.TRANSPARENT)
-                setStroke(dp(1), Color.parseColor("#55FFFFFF"))
-                cornerRadius = dp(16).toFloat()
+                setStroke(dp(ctx, 1), Color.parseColor("#55FFFFFF"))
+                cornerRadius = dp(ctx, 16).toFloat()
             }
             setOnClickListener { onOpenFocusBlock() }
         }
@@ -305,11 +374,11 @@ class BlockShieldOverlayManager(private val serviceContext: Context) {
         }
     }
 
-    private fun dp(value: Int): Int {
+    private fun dp(ctx: Context, value: Int): Int {
         return TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_DIP,
             value.toFloat(),
-            serviceContext.resources.displayMetrics
+            ctx.resources.displayMetrics
         ).toInt()
     }
 

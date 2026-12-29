@@ -2,18 +2,27 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- UsageStatsManager for real screen time & daily app usage limits -->
+    <!-- UsageStatsManager for real screen time, daily limits, and foreground watchdog -->
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
+    <!-- Full-screen blocking shield overlay (exempt from Android 14-16 BAL restrictions) -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Persistent blocking watchdog service while rules are active -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- Optional status notification on Android 13+ (requested at runtime) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-    <!-- Play-policy compliant scoped package visibility for launchable & essential system apps -->
+    <!-- Scoped package visibility for launchable, home launcher, and essential system apps -->
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
         </intent>
         <intent>
             <action android:name="android.intent.action.DIAL" />
@@ -57,6 +66,15 @@
             android:launchMode="singleTop"
             android:taskAffinity="com.aistudio.focusblock.shield"
             android:theme="@style/Theme.MyApplication" />
+
+        <service
+            android:name=".service.FocusGuardForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Real-time user-initiated focus blocking watchdog monitoring foreground apps via UsageStatsManager while block rules are active" />
+        </service>
 
         <service
             android:name=".service.FocusBlockAccessibilityService"

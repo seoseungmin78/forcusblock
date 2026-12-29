@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -99,7 +101,10 @@ fun HomeScreen(
     onStopQuickBlock: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     onOpenUsageAccessSettings: () -> Unit,
+    onOpenOverlayPermissionSettings: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
+    onOpenPermissionDialog: () -> Unit,
+    onRunOverlaySelfTest: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var selectedMinutes by rememberSaveable { mutableIntStateOf(30) }
@@ -177,6 +182,58 @@ fun HomeScreen(
                                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                                     fontWeight = FontWeight.Bold
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Top Permission Required Banner (shown above fold whenever blocking cannot run yet)
+            if (!uiState.permissionStatus.canBlockReliably) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenPermissionDialog)
+                            .testTag("home_top_permission_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.WarningAmber,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(26.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "차단 권한이 꺼져 있어 앱이 열립니다",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                Text(
+                                    text = "사용 정보 접근과 다른 앱 위에 표시 권한을 허용해야 차단이 작동합니다.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
+                                )
+                            }
+                            Button(
+                                onClick = onOpenPermissionDialog,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.testTag("home_top_permission_button")
+                            ) {
+                                Text("권한 허용")
                             }
                         }
                     }
@@ -534,17 +591,24 @@ fun HomeScreen(
                 }
             }
 
-            // Permissions Readiness Card
+            // Permissions & Dual-Engine Diagnostics Card
             item {
                 PermissionReadinessCard(
                     accessibilityEnabled = uiState.permissionStatus.accessibilityEnabled,
                     accessibilityConnected = uiState.permissionStatus.accessibilityServiceConnected,
                     usageAccessGranted = uiState.permissionStatus.usageAccessGranted,
+                    overlayGranted = uiState.permissionStatus.overlayGranted,
                     notificationsGranted = uiState.permissionStatus.notificationsGranted,
+                    guardServiceRunning = uiState.permissionStatus.guardServiceRunning,
                     lastDetectedLabel = uiState.lastDetectedPackage?.let { appsProvider.getAppLabel(it) },
+                    lastEngineSource = uiState.lastEngineSource,
+                    lastOverlayError = uiState.lastOverlayError,
                     onOpenAccessibilitySettings = onOpenAccessibilitySettings,
                     onOpenUsageAccessSettings = onOpenUsageAccessSettings,
-                    onRequestNotificationPermission = onRequestNotificationPermission
+                    onOpenOverlayPermissionSettings = onOpenOverlayPermissionSettings,
+                    onRequestNotificationPermission = onRequestNotificationPermission,
+                    onOpenPermissionDialog = onOpenPermissionDialog,
+                    onRunOverlaySelfTest = onRunOverlaySelfTest
                 )
             }
 
@@ -932,24 +996,32 @@ private fun PermissionReadinessCard(
     accessibilityEnabled: Boolean,
     accessibilityConnected: Boolean,
     usageAccessGranted: Boolean,
+    overlayGranted: Boolean,
     notificationsGranted: Boolean,
+    guardServiceRunning: Boolean,
     lastDetectedLabel: String?,
+    lastEngineSource: String?,
+    lastOverlayError: String?,
     onOpenAccessibilitySettings: () -> Unit,
     onOpenUsageAccessSettings: () -> Unit,
-    onRequestNotificationPermission: () -> Unit
+    onOpenOverlayPermissionSettings: () -> Unit,
+    onRequestNotificationPermission: () -> Unit,
+    onOpenPermissionDialog: () -> Unit,
+    onRunOverlaySelfTest: () -> Unit
 ) {
-    val allGranted = accessibilityConnected && usageAccessGranted && notificationsGranted
+    val coreReady = (usageAccessGranted && overlayGranted) || accessibilityConnected
+    val allGranted = usageAccessGranted && overlayGranted && notificationsGranted && accessibilityConnected
 
     Card(
         shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (allGranted) {
+            containerColor = if (coreReady) {
                 MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
             } else {
                 MaterialTheme.colorScheme.surface
             }
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (allGranted) 0.dp else 1.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (coreReady) 0.dp else 1.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -957,27 +1029,43 @@ private fun PermissionReadinessCard(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Icon(
-                    imageVector = if (allGranted) Icons.Rounded.CheckCircle else Icons.Rounded.Shield,
-                    contentDescription = null,
-                    tint = if (allGranted) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
-                )
-                Column {
-                    Text(
-                        text = if (allGranted) {
-                            stringResource(R.string.perm_all_ready)
-                        } else {
-                            stringResource(R.string.perm_section_title)
-                        },
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = if (coreReady) Icons.Rounded.CheckCircle else Icons.Rounded.Shield,
+                        contentDescription = null,
+                        tint = if (coreReady) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
                     )
-                    if (accessibilityConnected && !lastDetectedLabel.isNullOrBlank()) {
+                    Column {
                         Text(
-                            text = "엔진 감시 정상 · 최근 감지: $lastDetectedLabel",
+                            text = if (coreReady) {
+                                "실시간 차단 엔진 준비 완료"
+                            } else {
+                                stringResource(R.string.perm_section_title)
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        val engineSummary = buildString {
+                            append(if (guardServiceRunning) "포그라운드 감시 ON" else "포그라운드 대기")
+                            append(" · ")
+                            append(if (accessibilityConnected) "접근성 ON" else "접근성 선택")
+                            if (!lastDetectedLabel.isNullOrBlank()) {
+                                append(" · 최근: $lastDetectedLabel")
+                                if (!lastEngineSource.isNullOrBlank()) {
+                                    append("($lastEngineSource)")
+                                }
+                            }
+                        }
+                        Text(
+                            text = engineSummary,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -985,25 +1073,43 @@ private fun PermissionReadinessCard(
                 }
             }
 
+            if (!lastOverlayError.isNullOrBlank()) {
+                Text(
+                    text = "오버레이 진단: $lastOverlayError",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onRunOverlaySelfTest,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("home_self_test_overlay_button")
+                ) {
+                    Text("차단막 즉시 테스트", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                OutlinedButton(
+                    onClick = onOpenPermissionDialog,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("home_open_perm_dialog_button")
+                ) {
+                    Text("권한 마법사 열기", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+
             AnimatedVisibility(visible = !allGranted) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     PermissionRowItem(
-                        icon = Icons.Rounded.AccessibilityNew,
-                        title = stringResource(R.string.perm_accessibility_title),
-                        description = when {
-                            accessibilityConnected -> "실시간 차단 엔진이 정상 작동 중입니다"
-                            accessibilityEnabled -> "설정은 켜져 있으나 엔진이 대기 중입니다. 접근성에서 껐다 다시 켜 주세요."
-                            else -> "${stringResource(R.string.perm_accessibility_desc)}\n(스위치가 잠겨 있다면: 설정 → 앱 → 포커스블록 → ⋮ → 제한된 설정 허용)"
-                        },
-                        granted = accessibilityConnected,
-                        grantedLabel = "감시 중",
-                        actionLabel = if (accessibilityEnabled) "재연결" else stringResource(R.string.perm_action_enable),
-                        testTag = "perm_accessibility_button",
-                        onEnableClick = onOpenAccessibilitySettings
-                    )
-                    PermissionRowItem(
                         icon = Icons.Rounded.BarChart,
-                        title = stringResource(R.string.perm_usage_title),
+                        title = "1. ${stringResource(R.string.perm_usage_title)} (필수)",
                         description = stringResource(R.string.perm_usage_desc),
                         granted = usageAccessGranted,
                         grantedLabel = stringResource(R.string.perm_granted),
@@ -1012,14 +1118,38 @@ private fun PermissionReadinessCard(
                         onEnableClick = onOpenUsageAccessSettings
                     )
                     PermissionRowItem(
+                        icon = Icons.Rounded.Layers,
+                        title = "2. 다른 앱 위에 표시 (필수)",
+                        description = "차단된 앱이 실행될 때 즉시 차단막 화면으로 덮어씁니다",
+                        granted = overlayGranted,
+                        grantedLabel = stringResource(R.string.perm_granted),
+                        actionLabel = stringResource(R.string.perm_action_enable),
+                        testTag = "perm_overlay_button",
+                        onEnableClick = onOpenOverlayPermissionSettings
+                    )
+                    PermissionRowItem(
                         icon = Icons.Rounded.NotificationsActive,
-                        title = stringResource(R.string.perm_notification_title),
+                        title = "3. ${stringResource(R.string.perm_notification_title)}",
                         description = stringResource(R.string.perm_notification_desc),
                         granted = notificationsGranted,
                         grantedLabel = stringResource(R.string.perm_granted),
                         actionLabel = stringResource(R.string.perm_action_enable),
                         testTag = "perm_notification_button",
                         onEnableClick = onRequestNotificationPermission
+                    )
+                    PermissionRowItem(
+                        icon = Icons.Rounded.AccessibilityNew,
+                        title = "4. ${stringResource(R.string.perm_accessibility_title)} (속도 강화)",
+                        description = when {
+                            accessibilityConnected -> "초고속 감지 및 즉시 홈 복귀가 활성화되었습니다"
+                            accessibilityEnabled -> "설정은 켜져 있으나 대기 중입니다. 접근성에서 껐다 다시 켜 주세요."
+                            else -> "선택 사항 · 켜면 0.05초 내 즉시 차단합니다 (제한된 설정 시 앱 정보 → ⋮ → 제한된 설정 허용)"
+                        },
+                        granted = accessibilityConnected,
+                        grantedLabel = "감시 중",
+                        actionLabel = if (accessibilityEnabled) "재연결" else stringResource(R.string.perm_action_enable),
+                        testTag = "perm_accessibility_button",
+                        onEnableClick = onOpenAccessibilitySettings
                     )
                 }
             }

@@ -27,24 +27,43 @@ data class SystemPermissionStatus(
     val accessibilityEnabled: Boolean = false,
     val accessibilityServiceConnected: Boolean = false,
     val usageAccessGranted: Boolean = false,
-    val notificationsGranted: Boolean = true
+    val overlayGranted: Boolean = false,
+    val notificationsGranted: Boolean = true,
+    val guardServiceRunning: Boolean = false
 ) {
+    /**
+     * Blocking works reliably whenever EITHER:
+     * 1. Usage Access + Overlay Shield are granted (Foreground Watchdog engine — works even without Accessibility), OR
+     * 2. Accessibility Service is actively connected (instant event engine + TYPE_ACCESSIBILITY_OVERLAY).
+     */
+    val canBlockReliably: Boolean
+        get() = (usageAccessGranted && overlayGranted) || accessibilityServiceConnected
+
     val coreBlockingReady: Boolean
-        get() = accessibilityServiceConnected && usageAccessGranted
+        get() = usageAccessGranted && overlayGranted
 }
 
 class UsageStatsProvider(
     private val context: Context,
     private val appsProvider: InstalledAppsProvider
 ) {
-    fun checkPermissionStatus(isServiceConnected: Boolean = FocusBlockAccessibilityService.isConnectedFlow.value): SystemPermissionStatus {
+    fun checkPermissionStatus(
+        isServiceConnected: Boolean = FocusBlockAccessibilityService.isConnectedFlow.value,
+        isGuardRunning: Boolean = com.example.service.FocusGuardForegroundService.isRunningFlow.value
+    ): SystemPermissionStatus {
         val enabledInSystem = isAccessibilityServiceEnabled()
         return SystemPermissionStatus(
             accessibilityEnabled = enabledInSystem || isServiceConnected,
             accessibilityServiceConnected = isServiceConnected,
             usageAccessGranted = hasUsageStatsPermission(),
-            notificationsGranted = hasNotificationPermission()
+            overlayGranted = hasOverlayPermission(),
+            notificationsGranted = hasNotificationPermission(),
+            guardServiceRunning = isGuardRunning
         )
+    }
+
+    fun hasOverlayPermission(): Boolean {
+        return Settings.canDrawOverlays(context)
     }
 
     fun hasUsageStatsPermission(): Boolean {
@@ -194,8 +213,8 @@ class UsageStatsProvider(
     }
 
     /**
-     * Secondary foreground detector using UsageEvents over the last 60 seconds.
-     * Useful on OEMs where AccessibilityWindowInfo temporarily reports null during animations.
+     * Reliable foreground app detector using UsageEvents.
+     * Scans 10 minutes first (fast), falling back to 60 minutes for long-running apps.
      */
     suspend fun getCurrentForegroundPackage(): String? = withContext(Dispatchers.IO) {
         if (!hasUsageStatsPermission()) return@withContext null
@@ -204,7 +223,16 @@ class UsageStatsProvider(
                 ?: return@withContext null
 
         val now = System.currentTimeMillis()
-        val events = usageStatsManager.queryEvents(now - 60_000L, now)
+        queryLatestResumedPackage(usageStatsManager, now - 600_000L, now)
+            ?: queryLatestResumedPackage(usageStatsManager, now - 3_600_000L, now)
+    }
+
+    private fun queryLatestResumedPackage(
+        usageStatsManager: UsageStatsManager,
+        startMillis: Long,
+        endMillis: Long
+    ): String? {
+        val events = usageStatsManager.queryEvents(startMillis, endMillis) ?: return null
         val event = UsageEvents.Event()
         var latestResumedPkg: String? = null
         var latestResumedTime = 0L
@@ -212,16 +240,15 @@ class UsageStatsProvider(
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
             val pkg = event.packageName ?: continue
+            if (pkg == "com.android.systemui" || pkg == "android") continue
             @Suppress("DEPRECATION")
             val isResumed = event.eventType == UsageEvents.Event.ACTIVITY_RESUMED ||
                 event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
-            if (isResumed) {
-                if (event.timeStamp >= latestResumedTime) {
-                    latestResumedTime = event.timeStamp
-                    latestResumedPkg = pkg
-                }
+            if (isResumed && event.timeStamp >= latestResumedTime) {
+                latestResumedTime = event.timeStamp
+                latestResumedPkg = pkg
             }
         }
-        latestResumedPkg
+        return latestResumedPkg
     }
 }
