@@ -37,7 +37,7 @@ class InstalledAppsProvider(private val context: Context) {
         for (info in resolveInfos) {
             val pkg = info.activityInfo?.packageName ?: continue
             if (pkg == selfPkg || !seen.add(pkg)) continue
-            val label = info.loadLabel(pm)?.toString()?.takeIf { it.isNotBlank() } ?: pkg
+            val label = info.loadLabel(pm).toString().takeIf { it.isNotBlank() } ?: pkg
             val appInfo = info.activityInfo.applicationInfo
             val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
                 (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0

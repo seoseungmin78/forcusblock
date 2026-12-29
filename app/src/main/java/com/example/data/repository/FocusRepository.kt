@@ -9,9 +9,12 @@ import com.example.data.local.QuickBlockStateEntity
 import com.example.data.local.StrictModeEntity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.Calendar
 
 class FocusRepository(private val dao: FocusDao) {
+    private val allowlistMutex = Mutex()
     val profiles: Flow<List<BlockProfileEntity>> = dao.observeProfiles()
 
     val quickBlockState: Flow<QuickBlockStateEntity> =
@@ -48,27 +51,31 @@ class FocusRepository(private val dao: FocusDao) {
         dao.getStrictModeState() ?: StrictModeEntity()
 
     suspend fun seedGlobalAllowlistDefaultsIfNeeded(defaultPackages: Set<String>) {
-        val existing = dao.getGlobalAllowlist()
-        if (existing == null || !existing.defaultsInitialized) {
-            val merged = (existing?.allowedPackages ?: emptySet()) + defaultPackages
-            dao.saveGlobalAllowlist(
-                GlobalAllowlistEntity(
-                    id = 1,
-                    allowedPackagesCsv = merged.sorted().joinToString(","),
-                    defaultsInitialized = true
+        allowlistMutex.withLock {
+            val existing = dao.getGlobalAllowlist()
+            if (existing == null || !existing.defaultsInitialized) {
+                val merged = (existing?.allowedPackages ?: emptySet()) + defaultPackages
+                dao.saveGlobalAllowlist(
+                    GlobalAllowlistEntity(
+                        id = 1,
+                        allowedPackagesCsv = merged.sorted().joinToString(","),
+                        defaultsInitialized = true
+                    )
                 )
-            )
+            }
         }
     }
 
     suspend fun saveGlobalAllowlist(packages: Set<String>) {
-        dao.saveGlobalAllowlist(
-            GlobalAllowlistEntity(
-                id = 1,
-                allowedPackagesCsv = packages.sorted().joinToString(","),
-                defaultsInitialized = true
+        allowlistMutex.withLock {
+            dao.saveGlobalAllowlist(
+                GlobalAllowlistEntity(
+                    id = 1,
+                    allowedPackagesCsv = packages.sorted().joinToString(","),
+                    defaultsInitialized = true
+                )
             )
-        )
+        }
     }
 
     suspend fun upsertProfile(profile: BlockProfileEntity): Long = dao.upsertProfile(profile)

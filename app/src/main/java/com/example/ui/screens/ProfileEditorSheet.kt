@@ -135,7 +135,7 @@ fun ProfileEditorSheet(
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
-                if (isEditing && onDelete != null && initialProfile != null) {
+                if (onDelete != null && initialProfile != null) {
                     IconButton(
                         onClick = { onDelete(initialProfile) },
                         modifier = Modifier.testTag("profile_editor_delete_button")

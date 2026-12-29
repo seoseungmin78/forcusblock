@@ -541,6 +541,7 @@ fun HomeScreen(
                     accessibilityConnected = uiState.permissionStatus.accessibilityServiceConnected,
                     usageAccessGranted = uiState.permissionStatus.usageAccessGranted,
                     notificationsGranted = uiState.permissionStatus.notificationsGranted,
+                    lastDetectedLabel = uiState.lastDetectedPackage?.let { appsProvider.getAppLabel(it) },
                     onOpenAccessibilitySettings = onOpenAccessibilitySettings,
                     onOpenUsageAccessSettings = onOpenUsageAccessSettings,
                     onRequestNotificationPermission = onRequestNotificationPermission
@@ -932,6 +933,7 @@ private fun PermissionReadinessCard(
     accessibilityConnected: Boolean,
     usageAccessGranted: Boolean,
     notificationsGranted: Boolean,
+    lastDetectedLabel: String?,
     onOpenAccessibilitySettings: () -> Unit,
     onOpenUsageAccessSettings: () -> Unit,
     onRequestNotificationPermission: () -> Unit
@@ -963,15 +965,24 @@ private fun PermissionReadinessCard(
                     contentDescription = null,
                     tint = if (allGranted) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
                 )
-                Text(
-                    text = if (allGranted) {
-                        stringResource(R.string.perm_all_ready)
-                    } else {
-                        stringResource(R.string.perm_section_title)
-                    },
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
+                Column {
+                    Text(
+                        text = if (allGranted) {
+                            stringResource(R.string.perm_all_ready)
+                        } else {
+                            stringResource(R.string.perm_section_title)
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (accessibilityConnected && !lastDetectedLabel.isNullOrBlank()) {
+                        Text(
+                            text = "엔진 감시 정상 · 최근 감지: $lastDetectedLabel",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
 
             AnimatedVisibility(visible = !allGranted) {

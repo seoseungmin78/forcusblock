@@ -45,6 +45,7 @@ data class FocusUiState(
     val weeklyBlockCounts: List<DailyBlockCount> = emptyList(),
     val todayUsageList: List<AppUsageEntry> = emptyList(),
     val isLoadingUsage: Boolean = false,
+    val lastDetectedPackage: String? = null,
     val snackbarMessage: String? = null
 ) {
     val isQuickBlockRunning: Boolean
@@ -120,8 +121,10 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         repository.globalAllowlist,
         systemDataFlow,
         isLoadingApps,
-        isLoadingUsage
-    ) { core, globalAllow, sys, loadingApps, loadingUsage ->
+        combine(isLoadingUsage, com.example.service.FocusBlockAccessibilityService.lastDetectedPackageFlow) { loading, lastPkg ->
+            loading to lastPkg
+        }
+    ) { core, globalAllow, sys, loadingApps, usageAndDetected ->
         FocusUiState(
             nowMillis = sys.nowMillis,
             permissionStatus = sys.permissionStatus,
@@ -134,7 +137,8 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
             recentEvents = core.recentEvents,
             weeklyBlockCounts = buildWeeklyCounts(core.sevenDayEvents, sys.nowMillis),
             todayUsageList = sys.todayUsageList,
-            isLoadingUsage = loadingUsage,
+            isLoadingUsage = usageAndDetected.first,
+            lastDetectedPackage = usageAndDetected.second,
             snackbarMessage = sys.snackbarMessage
         )
     }.stateIn(

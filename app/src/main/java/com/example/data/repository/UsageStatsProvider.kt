@@ -51,6 +51,7 @@ class UsageStatsProvider(
         val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager
             ?: return false
         val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            @Suppress("DEPRECATION")
             appOps.unsafeCheckOpNoThrow(
                 AppOpsManager.OPSTR_GET_USAGE_STATS,
                 Process.myUid(),
@@ -190,5 +191,37 @@ class UsageStatsProvider(
 
     suspend fun getTodayUsageForPackage(packageName: String): Long {
         return getTodayUsageMap()[packageName] ?: 0L
+    }
+
+    /**
+     * Secondary foreground detector using UsageEvents over the last 60 seconds.
+     * Useful on OEMs where AccessibilityWindowInfo temporarily reports null during animations.
+     */
+    suspend fun getCurrentForegroundPackage(): String? = withContext(Dispatchers.IO) {
+        if (!hasUsageStatsPermission()) return@withContext null
+        val usageStatsManager =
+            context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
+                ?: return@withContext null
+
+        val now = System.currentTimeMillis()
+        val events = usageStatsManager.queryEvents(now - 60_000L, now)
+        val event = UsageEvents.Event()
+        var latestResumedPkg: String? = null
+        var latestResumedTime = 0L
+
+        while (events.hasNextEvent()) {
+            events.getNextEvent(event)
+            val pkg = event.packageName ?: continue
+            @Suppress("DEPRECATION")
+            val isResumed = event.eventType == UsageEvents.Event.ACTIVITY_RESUMED ||
+                event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
+            if (isResumed) {
+                if (event.timeStamp >= latestResumedTime) {
+                    latestResumedTime = event.timeStamp
+                    latestResumedPkg = pkg
+                }
+            }
+        }
+        latestResumedPkg
     }
 }

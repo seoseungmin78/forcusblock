@@ -10,8 +10,8 @@ import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityWindowInfo
 import android.view.inputmethod.InputMethodManager
-import com.example.BlockShieldActivity
 import com.example.FocusBlockApp
+import com.example.MainActivity
 import com.example.data.local.BlockProfileEntity
 import com.example.data.local.BlockTriggerType
 import com.example.data.local.GlobalAllowlistEntity
@@ -36,44 +36,65 @@ class FocusBlockAccessibilityService : AccessibilityService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var monitorJob: Job? = null
 
+    internal lateinit var overlayManager: BlockShieldOverlayManager
     private val lastBlockedAt = ConcurrentHashMap<String, Long>()
     private var launcherPackages: Set<String> = emptySet()
     private var imePackages: Set<String> = emptySet()
 
+    @Volatile private var rulesLoaded = false
     @Volatile private var cachedQuickBlock = QuickBlockStateEntity()
     @Volatile private var cachedProfiles: List<BlockProfileEntity> = emptyList()
     @Volatile private var cachedGlobalAllowlist = GlobalAllowlistEntity()
     @Volatile private var cachedStrictMode = StrictModeEntity()
-    @Volatile private var lastObservedForegroundPkg: String? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        overlayManager = BlockShieldOverlayManager(this)
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        if (!::overlayManager.isInitialized) {
+            overlayManager = BlockShieldOverlayManager(this)
+        }
         _isConnectedFlow.value = true
         Log.i(TAG, "FocusBlockAccessibilityService connected")
 
         val app = application as? FocusBlockApp ?: return
         refreshSystemExemptPackages()
 
-        // Seed essential apps (Phone/SMS/Settings) once if not initialized yet
         serviceScope.launch {
             val essentials = app.appsProvider.resolveDefaultEssentialPackages()
             app.repository.seedGlobalAllowlistDefaultsIfNeeded(essentials)
+            cachedGlobalAllowlist = app.repository.getGlobalAllowlistSnapshot()
+            cachedQuickBlock = app.repository.getQuickBlockStateSnapshot()
+            cachedProfiles = app.repository.getEnabledProfiles()
+            cachedStrictMode = app.repository.getStrictModeStateSnapshot()
+            rulesLoaded = true
         }
 
-        // Keep live in-memory rule snapshots synced with Room for zero-latency event checks
         serviceScope.launch {
-            app.repository.quickBlockState.collect { cachedQuickBlock = it }
+            app.repository.quickBlockState.collect {
+                cachedQuickBlock = it
+                rulesLoaded = true
+            }
         }
         serviceScope.launch {
             app.repository.profiles.collect { profiles ->
                 cachedProfiles = profiles.filter { it.isEnabled }
+                rulesLoaded = true
             }
         }
         serviceScope.launch {
-            app.repository.globalAllowlist.collect { cachedGlobalAllowlist = it }
+            app.repository.globalAllowlist.collect {
+                cachedGlobalAllowlist = it
+                rulesLoaded = true
+            }
         }
         serviceScope.launch {
-            app.repository.strictModeState.collect { cachedStrictMode = it }
+            app.repository.strictModeState.collect {
+                cachedStrictMode = it
+            }
         }
 
         startForegroundMonitorLoop()
@@ -81,6 +102,9 @@ class FocusBlockAccessibilityService : AccessibilityService() {
 
     override fun onUnbind(intent: Intent?): Boolean {
         _isConnectedFlow.value = false
+        if (::overlayManager.isInitialized) {
+            overlayManager.dismiss()
+        }
         return super.onUnbind(intent)
     }
 
@@ -94,26 +118,30 @@ class FocusBlockAccessibilityService : AccessibilityService() {
             return
         }
 
-        // Prefer active application window package to ignore transient system/IME overlays
         val candidatePkg = resolveActiveForegroundPackage(event) ?: return
+        handleObservedPackage(candidatePkg)
+    }
 
-        // Reset debounce immediately when returning to launcher or FocusBlock so rapid re-opens are blocked
+    private fun handleObservedPackage(candidatePkg: String) {
         if (candidatePkg == packageName || candidatePkg in launcherPackages) {
-            lastObservedForegroundPkg = candidatePkg
+            _lastDetectedPackageFlow.value = candidatePkg
             lastBlockedAt.clear()
             return
         }
 
         if (isAlwaysSystemExempt(candidatePkg)) return
 
-        lastObservedForegroundPkg = candidatePkg
-        evaluateAndEnforce(candidatePkg)
+        _lastDetectedPackageFlow.value = candidatePkg
+        serviceScope.launch {
+            evaluateAndEnforce(candidatePkg)
+        }
     }
 
     private fun startForegroundMonitorLoop() {
         monitorJob?.cancel()
         monitorJob = serviceScope.launch {
             val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            val app = application as? FocusBlockApp ?: return@launch
             while (isActive) {
                 delay(1000L)
                 if (powerManager != null && !powerManager.isInteractive) continue
@@ -123,9 +151,11 @@ class FocusBlockAccessibilityService : AccessibilityService() {
                     cachedProfiles.isNotEmpty()
                 if (!hasActiveRule) continue
 
-                val activePkg = withContext(Dispatchers.Main) {
+                val windowPkg = withContext(Dispatchers.Main) {
                     resolveActiveForegroundPackage(null)
-                } ?: continue
+                }
+                val activePkg = windowPkg ?: app.usageStatsProvider.getCurrentForegroundPackage()
+                    ?: continue
 
                 if (activePkg == packageName || activePkg in launcherPackages) {
                     lastBlockedAt.clear()
@@ -133,38 +163,49 @@ class FocusBlockAccessibilityService : AccessibilityService() {
                 }
                 if (isAlwaysSystemExempt(activePkg)) continue
 
+                _lastDetectedPackageFlow.value = activePkg
                 evaluateAndEnforce(activePkg)
             }
         }
     }
 
+    /**
+     * Resolves the foreground app package accurately on stock Android and Samsung One UI:
+     * 1. On TYPE_WINDOW_STATE_CHANGED, trusts event.packageName FIRST so background launcher
+     *    or edge windows cannot shadow a newly opening app.
+     * 2. Otherwise checks only ACTIVE/FOCUSED TYPE_APPLICATION windows (never inactive layers).
+     * 3. Falls back to rootInActiveWindow.
+     */
     private fun resolveActiveForegroundPackage(event: AccessibilityEvent?): String? {
-        // 1. Inspect interactive application windows first (most accurate on Android 11-16 & One UI)
-        val appWindowPkg = runCatching {
+        // 1. Direct state-change event package FIRST (catches app launch immediately)
+        if (event != null && event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val eventPkg = event.packageName?.toString()
+            if (!eventPkg.isNullOrBlank() && !isTransientOverlayPackage(eventPkg)) {
+                return eventPkg
+            }
+        }
+
+        // 2. Active / focused application window (ignores inactive background launcher layers)
+        val focusedAppWindowPkg = runCatching {
             windows
-                ?.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+                ?.filter {
+                    it.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
+                        (it.isActive || it.isFocused)
+                }
                 ?.maxByOrNull { it.layer }
                 ?.root
                 ?.packageName
                 ?.toString()
         }.getOrNull()
 
-        if (!appWindowPkg.isNullOrBlank() && !isTransientOverlayPackage(appWindowPkg)) {
-            return appWindowPkg
+        if (!focusedAppWindowPkg.isNullOrBlank() && !isTransientOverlayPackage(focusedAppWindowPkg)) {
+            return focusedAppWindowPkg
         }
 
-        // 2. Active window root fallback
+        // 3. Active window root fallback
         val rootPkg = runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
         if (!rootPkg.isNullOrBlank() && !isTransientOverlayPackage(rootPkg)) {
             return rootPkg
-        }
-
-        // 3. Direct event package fallback (only on state change to avoid content noise)
-        if (event != null && event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            val eventPkg = event.packageName?.toString()
-            if (!eventPkg.isNullOrBlank() && !isTransientOverlayPackage(eventPkg)) {
-                return eventPkg
-            }
         }
 
         return null
@@ -186,93 +227,126 @@ class FocusBlockAccessibilityService : AccessibilityService() {
             pkg in imePackages
     }
 
-    private fun evaluateAndEnforce(pkg: String) {
-        val app = application as? FocusBlockApp ?: return
+    internal suspend fun evaluateAndEnforce(pkg: String): Boolean {
+        val app = application as? FocusBlockApp ?: return false
         val now = System.currentTimeMillis()
-        val globalAllowed = cachedGlobalAllowlist.allowedPackages
-        if (pkg in globalAllowed) return
 
-        val quickState = cachedQuickBlock
-        val enabledProfiles = cachedProfiles
+        // Always fetch fresh Room snapshots on IO so newly toggled Quick Block / profiles
+        // take effect immediately with zero cache lag.
+        val (globalAllowed, quickState, enabledProfiles, strictState) = withContext(Dispatchers.IO) {
+            val global = app.repository.getGlobalAllowlistSnapshot()
+            val quick = app.repository.getQuickBlockStateSnapshot()
+            val profiles = app.repository.getEnabledProfiles()
+            val strict = app.repository.getStrictModeStateSnapshot()
+            cachedGlobalAllowlist = global
+            cachedQuickBlock = quick
+            cachedProfiles = profiles
+            cachedStrictMode = strict
+            rulesLoaded = true
+            RuleSnapshot(global.allowedPackages, quick, profiles, strict)
+        }
+
+        if (pkg in globalAllowed) return false
 
         val isTargetedByQuick = quickState.isCurrentlyRunning(now) &&
             FocusRuleEvaluator.isPackageTargetedByQuickBlock(pkg, quickState)
         val matchingProfiles = enabledProfiles.filter {
             FocusRuleEvaluator.isPackageTargetedByProfile(pkg, it)
         }
-        if (!isTargetedByQuick && matchingProfiles.isEmpty()) return
+        if (!isTargetedByQuick && matchingProfiles.isEmpty()) return false
 
-        serviceScope.launch {
-            val needsUsageCheck = matchingProfiles.any {
-                it.parsedTriggerType == BlockTriggerType.DAILY_LIMIT
-            }
-            val todayUsageMs = if (needsUsageCheck) {
-                app.usageStatsProvider.getTodayUsageForPackage(pkg)
-            } else {
-                0L
-            }
+        val needsUsageCheck = matchingProfiles.any {
+            it.parsedTriggerType == BlockTriggerType.DAILY_LIMIT
+        }
+        val todayUsageMs = if (needsUsageCheck) {
+            withContext(Dispatchers.IO) { app.usageStatsProvider.getTodayUsageForPackage(pkg) }
+        } else {
+            0L
+        }
 
-            val decision = FocusRuleEvaluator.evaluate(
-                packageName = pkg,
-                quickBlock = quickState,
-                enabledProfiles = matchingProfiles,
-                todayUsageMillisForPackage = todayUsageMs,
-                nowMillis = now,
-                globalAllowedPackages = globalAllowed
-            )
+        val decision = FocusRuleEvaluator.evaluate(
+            packageName = pkg,
+            quickBlock = quickState,
+            enabledProfiles = matchingProfiles,
+            todayUsageMillisForPackage = todayUsageMs,
+            nowMillis = now,
+            globalAllowedPackages = globalAllowed
+        )
 
-            if (!decision.isBlocked) return@launch
+        if (!decision.isBlocked) return false
 
-            val previous = lastBlockedAt[pkg] ?: 0L
-            if (now - previous < 1200L) return@launch
-            lastBlockedAt[pkg] = now
+        val previous = lastBlockedAt[pkg] ?: 0L
+        if (now - previous < 1000L) return false
+        lastBlockedAt[pkg] = now
 
-            val appLabel = app.appsProvider.getAppLabel(pkg)
+        val appLabel = app.appsProvider.getAppLabel(pkg)
+        withContext(Dispatchers.IO) {
             app.repository.recordBlockEvent(
                 packageName = pkg,
                 appName = appLabel,
                 ruleName = decision.ruleName
             )
+        }
 
-            val enforcePause = cachedStrictMode.isCurrentlyLocked(now) &&
-                cachedStrictMode.enforceMindfulPause
+        val enforcePause = strictState.isCurrentlyLocked(now) &&
+            strictState.enforceMindfulPause
 
-            // Enforce strictly on Main thread: eject to Home first, then launch Shield screen
-            withContext(Dispatchers.Main) {
-                val homeSucceeded = performGlobalAction(GLOBAL_ACTION_HOME)
-                Log.i(TAG, "Blocked $pkg via ${decision.ruleName} (homeAction=$homeSucceeded)")
-
-                app.notificationHelper.showAppBlockedAlert(
+        withContext(Dispatchers.Main.immediate) {
+            // 1. Immediately cover the blocked app with a BAL-immune TYPE_ACCESSIBILITY_OVERLAY
+            if (::overlayManager.isInitialized) {
+                overlayManager.show(
                     appName = appLabel,
-                    ruleName = decision.ruleName
+                    ruleName = decision.ruleName,
+                    detailText = decision.detailText,
+                    remainingMillis = decision.remainingMillis,
+                    enforceMindfulPause = enforcePause,
+                    onGoHome = {
+                        performGlobalAction(GLOBAL_ACTION_HOME)
+                    },
+                    onOpenFocusBlock = {
+                        performGlobalAction(GLOBAL_ACTION_HOME)
+                        val openIntent = Intent(
+                            this@FocusBlockAccessibilityService,
+                            MainActivity::class.java
+                        ).apply {
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        }
+                        runCatching { startActivity(openIntent) }
+                    }
                 )
+            }
 
-                // Give launcher transition a brief beat so Android does not cancel our shield activity
-                delay(180L)
+            // 2. Kick the blocked app to Home immediately (and reinforce once after launch animation)
+            val homeSucceeded = performGlobalAction(GLOBAL_ACTION_HOME)
+            Log.i(TAG, "Blocked $pkg via ${decision.ruleName} (homeAction=$homeSucceeded)")
 
-                val shieldIntent = Intent(
-                    this@FocusBlockAccessibilityService,
-                    BlockShieldActivity::class.java
-                ).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_CLEAR_TASK or
-                        Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
-                    putExtra(BlockShieldActivity.EXTRA_PACKAGE_NAME, pkg)
-                    putExtra(BlockShieldActivity.EXTRA_APP_NAME, appLabel)
-                    putExtra(BlockShieldActivity.EXTRA_RULE_NAME, decision.ruleName)
-                    putExtra(BlockShieldActivity.EXTRA_DETAIL_TEXT, decision.detailText)
-                    putExtra(BlockShieldActivity.EXTRA_REMAINING_MILLIS, decision.remainingMillis)
-                    putExtra(BlockShieldActivity.EXTRA_MINDFUL_PAUSE, enforcePause)
-                    putExtra(BlockShieldActivity.EXTRA_IS_PREVIEW, false)
-                }
-                runCatching {
-                    startActivity(shieldIntent)
-                }.onFailure { err ->
-                    Log.w(TAG, "Shield launch restricted by OS; user was ejected to Home", err)
+            // 3. Post block notification alert
+            app.notificationHelper.showAppBlockedAlert(
+                appName = appLabel,
+                ruleName = decision.ruleName
+            )
+        }
+
+        // Reinforce Home ejection after 320ms in case cold-starting Activity finished resuming
+        serviceScope.launch {
+            delay(320L)
+            withContext(Dispatchers.Main.immediate) {
+                val stillPkg = resolveActiveForegroundPackage(null)
+                if (stillPkg == pkg) {
+                    performGlobalAction(GLOBAL_ACTION_HOME)
                 }
             }
         }
+
+        return true
     }
+
+    private data class RuleSnapshot(
+        val globalAllowed: Set<String>,
+        val quickState: QuickBlockStateEntity,
+        val enabledProfiles: List<BlockProfileEntity>,
+        val strictState: StrictModeEntity
+    )
 
     private fun refreshSystemExemptPackages() {
         val pm = packageManager
@@ -298,6 +372,9 @@ class FocusBlockAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         _isConnectedFlow.value = false
         monitorJob?.cancel()
+        if (::overlayManager.isInitialized) {
+            overlayManager.dismiss()
+        }
         super.onDestroy()
         serviceScope.cancel()
     }
@@ -306,5 +383,8 @@ class FocusBlockAccessibilityService : AccessibilityService() {
         private const val TAG = "FocusBlockService"
         private val _isConnectedFlow = MutableStateFlow(false)
         val isConnectedFlow: StateFlow<Boolean> = _isConnectedFlow.asStateFlow()
+
+        private val _lastDetectedPackageFlow = MutableStateFlow<String?>(null)
+        val lastDetectedPackageFlow: StateFlow<String?> = _lastDetectedPackageFlow.asStateFlow()
     }
 }
