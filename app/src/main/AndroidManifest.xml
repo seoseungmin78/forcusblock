@@ -55,7 +55,7 @@
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleTop"
-            android:noHistory="true"
+            android:taskAffinity="com.aistudio.focusblock.shield"
             android:theme="@style/Theme.MyApplication" />
 
         <service

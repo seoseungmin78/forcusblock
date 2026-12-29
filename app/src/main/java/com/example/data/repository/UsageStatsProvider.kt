@@ -1,5 +1,6 @@
 package com.example.data.repository
 
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.AppOpsManager
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
@@ -9,6 +10,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Process
 import android.provider.Settings
+import android.view.accessibility.AccessibilityManager
 import androidx.core.content.ContextCompat
 import com.example.service.FocusBlockAccessibilityService
 import kotlinx.coroutines.Dispatchers
@@ -23,20 +25,23 @@ data class AppUsageEntry(
 
 data class SystemPermissionStatus(
     val accessibilityEnabled: Boolean = false,
+    val accessibilityServiceConnected: Boolean = false,
     val usageAccessGranted: Boolean = false,
     val notificationsGranted: Boolean = true
 ) {
     val coreBlockingReady: Boolean
-        get() = accessibilityEnabled && usageAccessGranted
+        get() = accessibilityServiceConnected && usageAccessGranted
 }
 
 class UsageStatsProvider(
     private val context: Context,
     private val appsProvider: InstalledAppsProvider
 ) {
-    fun checkPermissionStatus(): SystemPermissionStatus {
+    fun checkPermissionStatus(isServiceConnected: Boolean = FocusBlockAccessibilityService.isConnectedFlow.value): SystemPermissionStatus {
+        val enabledInSystem = isAccessibilityServiceEnabled()
         return SystemPermissionStatus(
-            accessibilityEnabled = isAccessibilityServiceEnabled(),
+            accessibilityEnabled = enabledInSystem || isServiceConnected,
+            accessibilityServiceConnected = isServiceConnected,
             usageAccessGranted = hasUsageStatsPermission(),
             notificationsGranted = hasNotificationPermission()
         )
@@ -63,6 +68,19 @@ class UsageStatsProvider(
     }
 
     fun isAccessibilityServiceEnabled(): Boolean {
+        // 1. Official AccessibilityManager query (most reliable across Android 13-16 & One UI)
+        val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+        val expectedClass = FocusBlockAccessibilityService::class.java.name
+        val activeMatch = runCatching {
+            am?.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+                ?.any { info ->
+                    val si = info.resolveInfo?.serviceInfo
+                    si != null && si.packageName == context.packageName && si.name == expectedClass
+                } == true
+        }.getOrDefault(false)
+        if (activeMatch) return true
+
+        // 2. Fallback to Settings.Secure string check
         val expectedComponent = ComponentName(context, FocusBlockAccessibilityService::class.java)
             .flattenToString()
         val enabledServices = Settings.Secure.getString(
@@ -128,14 +146,12 @@ class UsageStatsProvider(
             }
         }
 
-        // Account for currently active foreground session
         for ((pkg, started) in activeStart) {
             if (now >= started) {
                 totals[pkg] = (totals[pkg] ?: 0L) + (now - started)
             }
         }
 
-        // Fallback to aggregate daily stats if UsageEvents returned empty on some OEM ROMs
         if (totals.isEmpty()) {
             val stats = usageStatsManager.queryUsageStats(
                 UsageStatsManager.INTERVAL_DAILY,

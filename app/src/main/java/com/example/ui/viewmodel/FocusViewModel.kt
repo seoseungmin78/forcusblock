@@ -145,9 +145,18 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         startClockTicker()
+        observeAccessibilityConnection()
         seedEssentialAllowlistIfNeeded()
         loadInstalledApps()
         refreshSystemStatusAndUsage()
+    }
+
+    private fun observeAccessibilityConnection() {
+        viewModelScope.launch {
+            com.example.service.FocusBlockAccessibilityService.isConnectedFlow.collect { connected ->
+                permissionStatus.value = usageStatsProvider.checkPermissionStatus(connected)
+            }
+        }
     }
 
     private fun seedEssentialAllowlistIfNeeded() {

@@ -538,6 +538,7 @@ fun HomeScreen(
             item {
                 PermissionReadinessCard(
                     accessibilityEnabled = uiState.permissionStatus.accessibilityEnabled,
+                    accessibilityConnected = uiState.permissionStatus.accessibilityServiceConnected,
                     usageAccessGranted = uiState.permissionStatus.usageAccessGranted,
                     notificationsGranted = uiState.permissionStatus.notificationsGranted,
                     onOpenAccessibilitySettings = onOpenAccessibilitySettings,
@@ -928,13 +929,14 @@ private fun SummaryMetricTile(
 @Composable
 private fun PermissionReadinessCard(
     accessibilityEnabled: Boolean,
+    accessibilityConnected: Boolean,
     usageAccessGranted: Boolean,
     notificationsGranted: Boolean,
     onOpenAccessibilitySettings: () -> Unit,
     onOpenUsageAccessSettings: () -> Unit,
     onRequestNotificationPermission: () -> Unit
 ) {
-    val allGranted = accessibilityEnabled && usageAccessGranted && notificationsGranted
+    val allGranted = accessibilityConnected && usageAccessGranted && notificationsGranted
 
     Card(
         shape = RoundedCornerShape(22.dp),
@@ -977,8 +979,14 @@ private fun PermissionReadinessCard(
                     PermissionRowItem(
                         icon = Icons.Rounded.AccessibilityNew,
                         title = stringResource(R.string.perm_accessibility_title),
-                        description = stringResource(R.string.perm_accessibility_desc),
-                        granted = accessibilityEnabled,
+                        description = when {
+                            accessibilityConnected -> "실시간 차단 엔진이 정상 작동 중입니다"
+                            accessibilityEnabled -> "설정은 켜져 있으나 엔진이 대기 중입니다. 접근성에서 껐다 다시 켜 주세요."
+                            else -> "${stringResource(R.string.perm_accessibility_desc)}\n(스위치가 잠겨 있다면: 설정 → 앱 → 포커스블록 → ⋮ → 제한된 설정 허용)"
+                        },
+                        granted = accessibilityConnected,
+                        grantedLabel = "감시 중",
+                        actionLabel = if (accessibilityEnabled) "재연결" else stringResource(R.string.perm_action_enable),
                         testTag = "perm_accessibility_button",
                         onEnableClick = onOpenAccessibilitySettings
                     )
@@ -987,6 +995,8 @@ private fun PermissionReadinessCard(
                         title = stringResource(R.string.perm_usage_title),
                         description = stringResource(R.string.perm_usage_desc),
                         granted = usageAccessGranted,
+                        grantedLabel = stringResource(R.string.perm_granted),
+                        actionLabel = stringResource(R.string.perm_action_enable),
                         testTag = "perm_usage_button",
                         onEnableClick = onOpenUsageAccessSettings
                     )
@@ -995,6 +1005,8 @@ private fun PermissionReadinessCard(
                         title = stringResource(R.string.perm_notification_title),
                         description = stringResource(R.string.perm_notification_desc),
                         granted = notificationsGranted,
+                        grantedLabel = stringResource(R.string.perm_granted),
+                        actionLabel = stringResource(R.string.perm_action_enable),
                         testTag = "perm_notification_button",
                         onEnableClick = onRequestNotificationPermission
                     )
@@ -1010,6 +1022,8 @@ private fun PermissionRowItem(
     title: String,
     description: String,
     granted: Boolean,
+    grantedLabel: String,
+    actionLabel: String,
     testTag: String,
     onEnableClick: () -> Unit
 ) {
@@ -1049,7 +1063,7 @@ private fun PermissionRowItem(
                     shape = RoundedCornerShape(999.dp)
                 ) {
                     Text(
-                        text = stringResource(R.string.perm_granted),
+                        text = grantedLabel,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -1063,7 +1077,7 @@ private fun PermissionRowItem(
                     modifier = Modifier.testTag(testTag)
                 ) {
                     Text(
-                        text = stringResource(R.string.perm_action_enable),
+                        text = actionLabel,
                         style = MaterialTheme.typography.labelLarge
                     )
                 }
