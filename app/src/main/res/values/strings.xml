@@ -5,6 +5,7 @@
     <!-- Navigation -->
     <string name="nav_quick_block">빠른 차단</string>
     <string name="nav_schedules">일정·제한</string>
+    <string name="nav_websites">웹 차단</string>
     <string name="nav_strict_mode">엄격 모드</string>
     <string name="nav_insights">리포트</string>
 
@@ -116,4 +117,11 @@
     <string name="notif_channel_name">집중 차단 상태</string>
     <string name="notif_channel_desc">빠른 차단 및 엄격 모드 진행 상태를 알립니다</string>
     <string name="notif_quick_block_title">포커스블록 집중 차단 진행 중</string>
+
+    <!-- Home Screen Widget -->
+    <string name="widget_focus_status_label">포커스블록 차단 현황</string>
+    <string name="widget_focus_status_desc">현재 차단 중인 앱 아이콘이 절전 모드처럼 어둡게 잠금 표시됩니다</string>
+
+    <!-- Focus Home Launcher -->
+    <string name="focus_home_launcher_label">포커스블록 홈</string>
 </resources>

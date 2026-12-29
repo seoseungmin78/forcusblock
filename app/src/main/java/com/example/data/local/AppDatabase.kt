@@ -13,9 +13,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         QuickBlockStateEntity::class,
         GlobalAllowlistEntity::class,
         StrictModeEntity::class,
-        BlockEventEntity::class
+        BlockEventEntity::class,
+        BlockedWebsiteEntity::class,
+        WebsiteGuardConfigEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -45,6 +47,34 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS blocked_websites (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        pattern TEXT NOT NULL,
+                        ruleType TEXT NOT NULL DEFAULT 'DOMAIN',
+                        label TEXT NOT NULL DEFAULT '',
+                        isEnabled INTEGER NOT NULL DEFAULT 1,
+                        createdAt INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS website_guard_config (
+                        id INTEGER NOT NULL PRIMARY KEY,
+                        isEnabled INTEGER NOT NULL DEFAULT 0,
+                        blockDohResolvers INTEGER NOT NULL DEFAULT 1,
+                        blockBypassApps INTEGER NOT NULL DEFAULT 1,
+                        blockBrowserUrlBar INTEGER NOT NULL DEFAULT 1
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -52,7 +82,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "focus_block.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .fallbackToDestructiveMigration(true)
                     .build()
                     .also { INSTANCE = it }

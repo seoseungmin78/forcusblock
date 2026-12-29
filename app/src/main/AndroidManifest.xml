@@ -2,13 +2,15 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Required for forwarding allowed DNS queries from local FocusDnsVpnService to upstream resolvers -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <!-- UsageStatsManager for real screen time, daily limits, and foreground watchdog -->
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions" />
     <!-- Full-screen blocking shield overlay (exempt from Android 14-16 BAL restrictions) -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <!-- Persistent blocking watchdog service while rules are active -->
+    <!-- Persistent blocking watchdog & local DNS firewall service while rules are active -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- Optional status notification on Android 13+ (requested at runtime) -->
@@ -67,6 +69,27 @@
             android:taskAffinity="com.aistudio.focusblock.shield"
             android:theme="@style/Theme.MyApplication" />
 
+        <activity
+            android:name=".FocusLauncherActivity"
+            android:exported="false"
+            android:label="@string/focus_home_launcher_label"
+            android:launchMode="singleTask"
+            android:theme="@style/Theme.MyApplication" />
+
+        <!-- Opt-in Default Home Launcher alias (disabled until enabled by user in settings) -->
+        <activity-alias
+            android:name=".FocusHomeLauncherAlias"
+            android:enabled="false"
+            android:exported="true"
+            android:label="@string/focus_home_launcher_label"
+            android:targetActivity=".FocusLauncherActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
+
         <service
             android:name=".service.FocusGuardForegroundService"
             android:exported="false"
@@ -74,6 +97,20 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Real-time user-initiated focus blocking watchdog monitoring foreground apps via UsageStatsManager while block rules are active" />
+        </service>
+
+        <service
+            android:name=".service.FocusDnsVpnService"
+            android:exported="true"
+            android:foregroundServiceType="specialUse"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Local on-device DNS firewall blocking user-selected distracting websites and DoH bypasses" />
         </service>
 
         <service
@@ -88,6 +125,18 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_service_config" />
         </service>
+
+        <receiver
+            android:name=".widget.FocusStatusWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_focus_status_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/focus_status_widget_info" />
+        </receiver>
     </application>
 
 </manifest>

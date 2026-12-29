@@ -1,21 +1,32 @@
 package com.example.ui.viewmodel
 
 import android.app.Application
+import android.content.ComponentName
+import android.content.pm.PackageManager
+import android.net.VpnService
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.FocusBlockApp
 import com.example.data.local.AppListMode
 import com.example.data.local.BlockEventEntity
 import com.example.data.local.BlockProfileEntity
+import com.example.data.local.BlockedWebsiteEntity
 import com.example.data.local.GlobalAllowlistEntity
 import com.example.data.local.QuickBlockStateEntity
 import com.example.data.local.StrictModeEntity
+import com.example.data.local.WebsiteGuardConfigEntity
+import com.example.data.local.WebsiteRuleType
 import com.example.data.repository.AppUsageEntry
 import com.example.data.repository.InstalledAppInfo
 import com.example.data.repository.SystemPermissionStatus
 import com.example.service.FocusBlockAccessibilityService
+import com.example.service.FocusDnsVpnService
 import com.example.service.FocusGuardForegroundService
 import com.example.service.FocusRuleEvaluator
+import com.example.service.RankedWebsiteItem
+import com.example.service.WebsitePresetBundle
+import com.example.service.WebsiteRuleEvaluator
+import com.example.widget.FocusStatusWidgetProvider
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -43,6 +54,8 @@ data class FocusUiState(
     val globalAllowlist: GlobalAllowlistEntity = GlobalAllowlistEntity(),
     val strictMode: StrictModeEntity = StrictModeEntity(),
     val profiles: List<BlockProfileEntity> = emptyList(),
+    val blockedWebsites: List<BlockedWebsiteEntity> = emptyList(),
+    val websiteGuardConfig: WebsiteGuardConfigEntity = WebsiteGuardConfigEntity(),
     val recentEvents: List<BlockEventEntity> = emptyList(),
     val weeklyBlockCounts: List<DailyBlockCount> = emptyList(),
     val todayUsageList: List<AppUsageEntry> = emptyList(),
@@ -50,6 +63,8 @@ data class FocusUiState(
     val lastDetectedPackage: String? = null,
     val lastEngineSource: String? = null,
     val lastOverlayError: String? = null,
+    val lastBlockedDomain: String? = null,
+    val isHomeLauncherAliasEnabled: Boolean = false,
     val showPermissionDialog: Boolean = false,
     val snackbarMessage: String? = null
 ) {
@@ -80,10 +95,26 @@ data class FocusUiState(
 
     val activeRulesCount: Int
         get() = (if (isQuickBlockRunning) 1 else 0) +
-            profiles.count { FocusRuleEvaluator.isProfileCurrentlyActive(it, nowMillis) }
+            profiles.count { FocusRuleEvaluator.isProfileCurrentlyActive(it, nowMillis) } +
+            (if (websiteGuardConfig.isEnabled && blockedWebsites.any { it.isEnabled }) 1 else 0)
 
     val totalTodayScreenTimeMillis: Long
         get() = todayUsageList.sumOf { it.foregroundMillis }
+
+    /**
+     * Returns true when [pkg] is actively blocked right now by Quick Block or an active Schedule,
+     * enabling dimmed/locked Power-Saving-style icon indicators across FocusBlock.
+     */
+    fun isPackageCurrentlyBlocked(pkg: String): Boolean {
+        if (pkg in globalAllowlist.allowedPackages) return false
+        if (isQuickBlockRunning && FocusRuleEvaluator.isPackageTargetedByQuickBlock(pkg, quickBlock)) {
+            return true
+        }
+        return profiles.any { profile ->
+            FocusRuleEvaluator.isProfileCurrentlyActive(profile, nowMillis) &&
+                FocusRuleEvaluator.isPackageTargetedByProfile(pkg, profile)
+        }
+    }
 }
 
 class FocusViewModel(application: Application) : AndroidViewModel(application) {
@@ -99,6 +130,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     private val isLoadingApps = MutableStateFlow(true)
     private val todayUsageList = MutableStateFlow<List<AppUsageEntry>>(emptyList())
     private val isLoadingUsage = MutableStateFlow(false)
+    private val homeLauncherAliasEnabled = MutableStateFlow(readHomeLauncherAliasEnabled())
     private val showPermissionDialog = MutableStateFlow(!usageStatsProvider.checkPermissionStatus().canBlockReliably)
     private val snackbarMessage = MutableStateFlow<String?>(null)
 
@@ -110,6 +142,16 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         repository.observeLastSevenDaysEvents()
     ) { quick, strict, profiles, recent, sevenDayEvents ->
         CoreDataBundle(quick, strict, profiles, recent, sevenDayEvents)
+    }
+
+    private val webDataFlow = combine(
+        repository.globalAllowlist,
+        repository.blockedWebsites,
+        repository.websiteGuardConfig,
+        FocusDnsVpnService.lastBlockedDomainFlow,
+        homeLauncherAliasEnabled
+    ) { globalAllow, websites, webConfig, lastDomain, homeAlias ->
+        WebDataBundle(globalAllow, websites, webConfig, lastDomain, homeAlias)
     }
 
     private val systemDataFlow = combine(
@@ -134,20 +176,22 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
 
     val uiState: StateFlow<FocusUiState> = combine(
         coreDataFlow,
-        repository.globalAllowlist,
+        webDataFlow,
         systemDataFlow,
         isLoadingApps,
         diagnosticFlow
-    ) { core, globalAllow, sys, loadingApps, diag ->
+    ) { core, web, sys, loadingApps, diag ->
         FocusUiState(
             nowMillis = sys.nowMillis,
             permissionStatus = sys.permissionStatus,
             installedApps = sys.installedApps,
             isLoadingApps = loadingApps,
             quickBlock = core.quick,
-            globalAllowlist = globalAllow,
+            globalAllowlist = web.globalAllowlist,
             strictMode = core.strict,
             profiles = core.profiles,
+            blockedWebsites = web.blockedWebsites,
+            websiteGuardConfig = web.websiteGuardConfig,
             recentEvents = core.recentEvents,
             weeklyBlockCounts = buildWeeklyCounts(core.sevenDayEvents, sys.nowMillis),
             todayUsageList = sys.todayUsageList,
@@ -155,6 +199,8 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
             lastDetectedPackage = diag.lastDetectedPackage,
             lastEngineSource = diag.lastEngineSource,
             lastOverlayError = diag.lastOverlayError,
+            lastBlockedDomain = web.lastBlockedDomain,
+            isHomeLauncherAliasEnabled = web.homeLauncherAliasEnabled,
             showPermissionDialog = diag.showPermissionDialog,
             snackbarMessage = sys.snackbarMessage
         )
@@ -177,13 +223,15 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             combine(
                 FocusBlockAccessibilityService.isConnectedFlow,
-                FocusGuardForegroundService.isRunningFlow
-            ) { accConnected, guardRunning ->
-                accConnected to guardRunning
-            }.collect { (accConnected, guardRunning) ->
+                FocusGuardForegroundService.isRunningFlow,
+                FocusDnsVpnService.isRunningFlow
+            ) { accConnected, guardRunning, dnsVpnRunning ->
+                Triple(accConnected, guardRunning, dnsVpnRunning)
+            }.collect { (accConnected, guardRunning, dnsVpnRunning) ->
                 permissionStatus.value = usageStatsProvider.checkPermissionStatus(
                     isServiceConnected = accConnected,
-                    isGuardRunning = guardRunning
+                    isGuardRunning = guardRunning,
+                    isDnsVpnRunning = dnsVpnRunning
                 )
             }
         }
@@ -204,6 +252,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
                 if (repository.expireQuickBlockIfNeeded(now)) {
                     notificationHelper.cancelQuickBlockNotification()
                     syncGuardServiceState()
+                    FocusStatusWidgetProvider.requestUpdate(app)
                 }
                 repository.expireStrictModeIfNeeded(now)
                 delay(1000L)
@@ -216,12 +265,23 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
             val now = System.currentTimeMillis()
             val quick = repository.getQuickBlockStateSnapshot()
             val enabledProfiles = repository.getEnabledProfiles()
-            val hasAnyActiveRule = quick.isCurrentlyRunning(now) || enabledProfiles.isNotEmpty()
+            val webConfig = repository.getWebsiteGuardConfigSnapshot()
+            val hasAnyActiveAppRule = quick.isCurrentlyRunning(now) ||
+                enabledProfiles.isNotEmpty() ||
+                (webConfig.isEnabled && webConfig.blockBypassApps)
             val status = usageStatsProvider.checkPermissionStatus()
-            if (hasAnyActiveRule && status.usageAccessGranted) {
+            if (hasAnyActiveAppRule && status.usageAccessGranted) {
                 FocusGuardForegroundService.start(app)
-            } else if (!hasAnyActiveRule) {
+            } else if (!hasAnyActiveAppRule) {
                 FocusGuardForegroundService.stop(app)
+            }
+
+            if (webConfig.isEnabled && VpnService.prepare(app) == null) {
+                if (!FocusDnsVpnService.isRunningFlow.value) {
+                    FocusDnsVpnService.start(app)
+                }
+            } else if (!webConfig.isEnabled && FocusDnsVpnService.isRunningFlow.value) {
+                FocusDnsVpnService.stop(app)
             }
         }
     }
@@ -285,6 +345,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             repository.saveQuickBlockListMode(mode)
+            FocusStatusWidgetProvider.requestUpdate(app)
         }
     }
 
@@ -296,6 +357,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             repository.saveQuickBlockPackages(packages)
+            FocusStatusWidgetProvider.requestUpdate(app)
         }
     }
 
@@ -307,6 +369,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             repository.saveGlobalAllowlist(packages)
+            FocusStatusWidgetProvider.requestUpdate(app)
             snackbarMessage.value = "공통 항상 허용 앱 ${packages.size}개를 저장했습니다."
         }
     }
@@ -333,6 +396,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
             if (status.usageAccessGranted) {
                 FocusGuardForegroundService.start(app)
             }
+            FocusStatusWidgetProvider.requestUpdate(app)
             val endStr = SimpleDateFormat("HH:mm", Locale.KOREA)
                 .format(Date(System.currentTimeMillis() + durationMs))
             notificationHelper.showQuickBlockActive(packages.size, mode, endStr)
@@ -354,6 +418,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
             repository.stopQuickBlock()
             notificationHelper.cancelQuickBlockNotification()
             syncGuardServiceState()
+            FocusStatusWidgetProvider.requestUpdate(app)
             snackbarMessage.value = "빠른 차단을 종료했습니다."
         }
     }
@@ -369,6 +434,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             repository.upsertProfile(profile)
+            FocusStatusWidgetProvider.requestUpdate(app)
             val status = usageStatsProvider.checkPermissionStatus()
             permissionStatus.value = status
             if (profile.isEnabled && !status.canBlockReliably) {
@@ -389,6 +455,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             repository.setProfileEnabled(profile.id, enabled)
+            FocusStatusWidgetProvider.requestUpdate(app)
             val status = usageStatsProvider.checkPermissionStatus()
             permissionStatus.value = status
             if (enabled && !status.canBlockReliably) {
@@ -409,7 +476,204 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.deleteProfile(profile.id)
             syncGuardServiceState()
+            FocusStatusWidgetProvider.requestUpdate(app)
             snackbarMessage.value = "'${profile.name}' 규칙을 삭제했습니다."
+        }
+    }
+
+    // ---- Website Blocking & Anti-Bypass Actions ----
+
+    fun setWebsiteGuardEnabled(enabled: Boolean) {
+        val state = uiState.value
+        if (!enabled && state.isStrictModeLocked && state.strictMode.lockProfiles) {
+            snackbarMessage.value = "엄격 모드 잠금이 끝날 때까지 웹사이트 차단을 끌 수 없어요."
+            return
+        }
+        viewModelScope.launch {
+            val updated = state.websiteGuardConfig.copy(isEnabled = enabled)
+            repository.saveWebsiteGuardConfig(updated)
+            if (enabled) {
+                if (VpnService.prepare(app) == null) {
+                    FocusDnsVpnService.start(app)
+                    snackbarMessage.value = "로컬 DNS 웹 차단 방화벽이 켜졌습니다."
+                }
+                syncGuardServiceState()
+            } else {
+                FocusDnsVpnService.stop(app)
+                syncGuardServiceState()
+                snackbarMessage.value = "웹사이트 차단을 껐습니다."
+            }
+            FocusStatusWidgetProvider.requestUpdate(app)
+        }
+    }
+
+    fun onVpnConsentResult(granted: Boolean) {
+        if (granted) {
+            viewModelScope.launch {
+                val updated = uiState.value.websiteGuardConfig.copy(isEnabled = true)
+                repository.saveWebsiteGuardConfig(updated)
+                FocusDnsVpnService.start(app)
+                syncGuardServiceState()
+                FocusStatusWidgetProvider.requestUpdate(app)
+                snackbarMessage.value = "로컬 DNS 웹 차단 방화벽이 시작되었습니다."
+            }
+        } else {
+            viewModelScope.launch {
+                val updated = uiState.value.websiteGuardConfig.copy(isEnabled = false)
+                repository.saveWebsiteGuardConfig(updated)
+                snackbarMessage.value = "로컬 VPN 권한이 거부되어 웹사이트 DNS 방화벽을 켜지 못했습니다."
+            }
+        }
+        permissionStatus.value = usageStatsProvider.checkPermissionStatus()
+    }
+
+    fun updateWebsiteGuardConfig(config: WebsiteGuardConfigEntity) {
+        val state = uiState.value
+        if (state.isStrictModeLocked && state.strictMode.lockProfiles) {
+            snackbarMessage.value = "엄격 모드 잠금 중에는 우회 보호 설정을 변경할 수 없어요."
+            return
+        }
+        viewModelScope.launch {
+            repository.saveWebsiteGuardConfig(config)
+            syncGuardServiceState()
+        }
+    }
+
+    fun addWebsiteRule(rawInput: String, ruleType: WebsiteRuleType) {
+        val normalized = when (ruleType) {
+            WebsiteRuleType.DOMAIN -> WebsiteRuleEvaluator.normalizeDomainInput(rawInput)
+            WebsiteRuleType.KEYWORD -> WebsiteRuleEvaluator.normalizeKeywordInput(rawInput)
+        }
+        if (normalized.length < 2) {
+            snackbarMessage.value = if (ruleType == WebsiteRuleType.DOMAIN) {
+                "올바른 웹사이트 도메인(예: youtube.com)을 입력해 주세요."
+            } else {
+                "2글자 이상의 차단 키워드를 입력해 주세요."
+            }
+            return
+        }
+        val alreadyExists = uiState.value.blockedWebsites.any {
+            it.parsedRuleType == ruleType && it.pattern.equals(normalized, ignoreCase = true)
+        }
+        if (alreadyExists) {
+            snackbarMessage.value = "'$normalized' 규칙이 이미 등록되어 있습니다."
+            return
+        }
+        viewModelScope.launch {
+            repository.addBlockedWebsite(pattern = normalized, ruleType = ruleType, label = normalized)
+            FocusStatusWidgetProvider.requestUpdate(app)
+            snackbarMessage.value = "'$normalized' 웹사이트 차단 규칙을 추가했습니다."
+        }
+    }
+
+    fun applyWebsitePresetBundle(bundle: WebsitePresetBundle) {
+        viewModelScope.launch {
+            val existing = uiState.value.blockedWebsites
+                .filter { it.parsedRuleType == WebsiteRuleType.DOMAIN }
+                .map { it.pattern.lowercase() }
+                .toSet()
+            var addedCount = 0
+            for ((domain, label) in bundle.entries) {
+                val clean = WebsiteRuleEvaluator.normalizeDomainInput(domain)
+                if (clean.isNotEmpty() && clean !in existing) {
+                    repository.addBlockedWebsite(
+                        pattern = clean,
+                        ruleType = WebsiteRuleType.DOMAIN,
+                        label = label
+                    )
+                    addedCount++
+                }
+            }
+            FocusStatusWidgetProvider.requestUpdate(app)
+            snackbarMessage.value = if (addedCount > 0) {
+                "'${bundle.title}' ${addedCount}개 사이트를 추가했습니다."
+            } else {
+                "'${bundle.title}' 사이트가 이미 모두 등록되어 있습니다."
+            }
+        }
+    }
+
+    fun addTopWebsitesBatch(items: List<RankedWebsiteItem>, groupTitle: String) {
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            val pairs = items.map { item ->
+                WebsiteRuleEvaluator.normalizeDomainInput(item.domain) to item.label
+            }.filter { it.first.length >= 2 }
+            val addedCount = repository.addBlockedWebsitesBatch(pairs)
+            FocusStatusWidgetProvider.requestUpdate(app)
+            snackbarMessage.value = if (addedCount > 0) {
+                "'$groupTitle' ${addedCount}개 사이트를 차단 목록에 추가했습니다."
+            } else {
+                "'$groupTitle' 사이트가 이미 모두 등록되어 있습니다."
+            }
+        }
+    }
+
+    fun clearAllBlockedWebsites() {
+        val state = uiState.value
+        if (state.isStrictModeLocked && state.strictMode.lockProfiles) {
+            snackbarMessage.value = "엄격 모드 잠금 중에는 등록된 웹사이트를 삭제할 수 없어요."
+            return
+        }
+        viewModelScope.launch {
+            repository.clearAllBlockedWebsites()
+            FocusStatusWidgetProvider.requestUpdate(app)
+            snackbarMessage.value = "등록된 차단 웹사이트를 모두 삭제했습니다."
+        }
+    }
+
+    fun setHomeLauncherAliasEnabled(enabled: Boolean) {
+        val component = ComponentName(app, HOME_LAUNCHER_ALIAS_CLASS)
+        val newState = if (enabled) {
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        } else {
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+        }
+        runCatching {
+            app.packageManager.setComponentEnabledSetting(
+                component,
+                newState,
+                PackageManager.DONT_KILL_APP
+            )
+        }
+        homeLauncherAliasEnabled.value = readHomeLauncherAliasEnabled()
+        snackbarMessage.value = if (enabled) {
+            "기본 홈 화면 선택 옵션이 켜졌습니다. '기본 홈 앱 선택'에서 포커스블록 홈을 고를 수 있어요."
+        } else {
+            "기본 홈 화면 선택 옵션을 껐습니다. 포커스블록 안에서는 언제든 앱 런처를 열 수 있어요."
+        }
+    }
+
+    private fun readHomeLauncherAliasEnabled(): Boolean {
+        val component = ComponentName(app, HOME_LAUNCHER_ALIAS_CLASS)
+        return runCatching {
+            app.packageManager.getComponentEnabledSetting(component) ==
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        }.getOrDefault(false)
+    }
+
+    fun toggleWebsiteRule(site: BlockedWebsiteEntity, enabled: Boolean) {
+        val state = uiState.value
+        if (!enabled && state.isStrictModeLocked && state.strictMode.lockProfiles) {
+            snackbarMessage.value = "엄격 모드 잠금 중에는 웹사이트 차단 규칙을 끌 수 없어요."
+            return
+        }
+        viewModelScope.launch {
+            repository.setBlockedWebsiteEnabled(site.id, enabled)
+            FocusStatusWidgetProvider.requestUpdate(app)
+        }
+    }
+
+    fun deleteWebsiteRule(site: BlockedWebsiteEntity) {
+        val state = uiState.value
+        if (site.isEnabled && state.isStrictModeLocked && state.strictMode.lockProfiles) {
+            snackbarMessage.value = "엄격 모드 잠금 중에는 활성 웹사이트 규칙을 삭제할 수 없어요."
+            return
+        }
+        viewModelScope.launch {
+            repository.deleteBlockedWebsite(site.id)
+            FocusStatusWidgetProvider.requestUpdate(app)
+            snackbarMessage.value = "'${site.label.ifBlank { site.pattern }}' 규칙을 삭제했습니다."
         }
     }
 
@@ -463,6 +727,9 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         }
         return result
     }
+    companion object {
+        const val HOME_LAUNCHER_ALIAS_CLASS = "com.example.FocusHomeLauncherAlias"
+    }
 }
 
 private data class CoreDataBundle(
@@ -471,6 +738,14 @@ private data class CoreDataBundle(
     val profiles: List<BlockProfileEntity>,
     val recentEvents: List<BlockEventEntity>,
     val sevenDayEvents: List<BlockEventEntity>
+)
+
+private data class WebDataBundle(
+    val globalAllowlist: GlobalAllowlistEntity,
+    val blockedWebsites: List<BlockedWebsiteEntity>,
+    val websiteGuardConfig: WebsiteGuardConfigEntity,
+    val lastBlockedDomain: String?,
+    val homeLauncherAliasEnabled: Boolean
 )
 
 private data class SystemDataBundle(

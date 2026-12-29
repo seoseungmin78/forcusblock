@@ -91,6 +91,8 @@ class BlockEnforcementEngine(private val app: FocusBlockApp) {
         lastBlockedAt.clear()
     }
 
+    private val lastBlockedWebsiteAt = ConcurrentHashMap<String, Long>()
+
     suspend fun evaluateAndEnforce(
         pkg: String,
         sourceLabel: String,
@@ -113,7 +115,46 @@ class BlockEnforcementEngine(private val app: FocusBlockApp) {
             val quick = app.repository.getQuickBlockStateSnapshot()
             val profiles = app.repository.getEnabledProfiles()
             val strict = app.repository.getStrictModeStateSnapshot()
-            RuleSnapshot(global.allowedPackages, quick, profiles, strict)
+            val webConfig = app.repository.getWebsiteGuardConfigSnapshot()
+            RuleSnapshot(global.allowedPackages, quick, profiles, strict, webConfig)
+        }
+
+        // Anti-bypass guard: block third-party VPN / Proxy / Tor apps while Website Guard anti-bypass is active
+        if (snapshot.webConfig.isEnabled &&
+            snapshot.webConfig.blockBypassApps &&
+            WebsiteRuleEvaluator.isBypassVpnOrProxyPackage(pkg)
+        ) {
+            val previous = lastBlockedAt[pkg] ?: 0L
+            if (now - previous < 900L && overlayManager.isShowing) return false
+            lastBlockedAt[pkg] = now
+
+            val appLabel = app.appsProvider.getAppLabel(pkg)
+            val bypassDecision = BlockDecision(
+                isBlocked = true,
+                ruleName = "우회 접속 앱 차단",
+                detailText = "웹 차단 보호 중에는 VPN · 프록시 · 우회 브라우저를 사용할 수 없습니다",
+                remainingMillis = 0L
+            )
+            withContext(Dispatchers.IO) {
+                app.repository.recordBlockEvent(
+                    packageName = pkg,
+                    appName = appLabel,
+                    ruleName = bypassDecision.ruleName
+                )
+            }
+            val enforcePause = snapshot.strictState.isCurrentlyLocked(now) &&
+                snapshot.strictState.enforceMindfulPause
+            withContext(Dispatchers.Main.immediate) {
+                enforceOnMainThread(
+                    pkg = pkg,
+                    appLabel = appLabel,
+                    decision = bypassDecision,
+                    enforcePause = enforcePause,
+                    accessibilityService = accessibilityService,
+                    sourceLabel = "$sourceLabel · 우회 방지"
+                )
+            }
+            return true
         }
 
         if (pkg in snapshot.globalAllowed) return false
@@ -146,7 +187,6 @@ class BlockEnforcementEngine(private val app: FocusBlockApp) {
         if (!decision.isBlocked) return false
 
         val previous = lastBlockedAt[pkg] ?: 0L
-        // Allow re-blocking after 900ms (or immediately if overlay was dismissed)
         if (now - previous < 900L && overlayManager.isShowing) return false
         lastBlockedAt[pkg] = now
 
@@ -176,6 +216,70 @@ class BlockEnforcementEngine(private val app: FocusBlockApp) {
         return true
     }
 
+    /**
+     * Enforces a blocked website attempt detected by either the Local DNS Firewall or the
+     * Browser Address-Bar Accessibility Inspector (DoH/Private DNS/Incognito anti-bypass).
+     */
+    suspend fun enforceBlockedWebsite(
+        domainOrUrl: String,
+        matchedLabel: String,
+        sourceLabel: String,
+        accessibilityService: AccessibilityService? = FocusBlockAccessibilityService.activeInstance,
+        triggerHomeEjection: Boolean = true
+    ): Boolean {
+        val key = domainOrUrl.trim().lowercase()
+        if (key.isEmpty()) return false
+
+        val now = System.currentTimeMillis()
+        val prev = lastBlockedWebsiteAt[key] ?: 0L
+        if (now - prev < 2000L) return false
+        lastBlockedWebsiteAt[key] = now
+
+        _lastDetectedPackageFlow.value = key
+        _lastEngineSourceFlow.value = sourceLabel
+
+        val strictState = withContext(Dispatchers.IO) {
+            app.repository.recordBlockEvent(
+                packageName = "web:$key",
+                appName = matchedLabel,
+                ruleName = "웹사이트 차단"
+            )
+            app.repository.getStrictModeStateSnapshot()
+        }
+
+        val enforcePause = strictState.isCurrentlyLocked(now) && strictState.enforceMindfulPause
+        val decision = BlockDecision(
+            isBlocked = true,
+            ruleName = "웹사이트 차단 ($sourceLabel)",
+            detailText = "$domainOrUrl 접속이 차단되었습니다",
+            remainingMillis = 0L
+        )
+
+        withContext(Dispatchers.Main.immediate) {
+            overlayManager.show(
+                appName = matchedLabel,
+                ruleName = decision.ruleName,
+                detailText = decision.detailText,
+                remainingMillis = 0L,
+                enforceMindfulPause = enforcePause,
+                accessibilityContext = accessibilityService,
+                onGoHome = { navigateToHome(accessibilityService) },
+                onOpenFocusBlock = {
+                    navigateToHome(accessibilityService)
+                    openFocusBlockApp()
+                }
+            )
+            if (triggerHomeEjection) {
+                navigateToHome(accessibilityService)
+            }
+            app.notificationHelper.showAppBlockedAlert(
+                appName = matchedLabel,
+                ruleName = "웹사이트 차단"
+            )
+        }
+        return true
+    }
+
     private fun enforceOnMainThread(
         pkg: String,
         appLabel: String,
@@ -186,7 +290,6 @@ class BlockEnforcementEngine(private val app: FocusBlockApp) {
     ) {
         val canDrawOverlays = runCatching { Settings.canDrawOverlays(app) }.getOrDefault(false)
 
-        // 1. Attach full-screen blocking shield immediately (TYPE_APPLICATION_OVERLAY or TYPE_ACCESSIBILITY_OVERLAY)
         val overlayShown = overlayManager.show(
             appName = appLabel,
             ruleName = decision.ruleName,
@@ -201,10 +304,8 @@ class BlockEnforcementEngine(private val app: FocusBlockApp) {
             }
         )
 
-        // 2. Eject blocked app to Home screen
         val homeSent = navigateToHome(accessibilityService)
 
-        // 3. Fallback: if overlay could not attach AND SYSTEM_ALERT_WINDOW allows BAL, launch BlockShieldActivity
         if (!overlayShown && canDrawOverlays) {
             val shieldIntent = Intent(app, BlockShieldActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -225,17 +326,12 @@ class BlockEnforcementEngine(private val app: FocusBlockApp) {
             "Blocked $pkg via ${decision.ruleName} [engine=$sourceLabel, overlay=$overlayShown, home=$homeSent]"
         )
 
-        // 4. High-priority block notification
         app.notificationHelper.showAppBlockedAlert(
             appName = appLabel,
             ruleName = decision.ruleName
         )
     }
 
-    /**
-     * Runs a live, real-OS overlay shield test so the user can immediately verify on their phone
-     * that FocusBlock can cover the screen and return to Home.
-     */
     fun triggerLiveOverlaySelfTest(
         accessibilityService: AccessibilityService? = FocusBlockAccessibilityService.activeInstance
     ): Boolean {
@@ -277,7 +373,8 @@ class BlockEnforcementEngine(private val app: FocusBlockApp) {
         val globalAllowed: Set<String>,
         val quickState: QuickBlockStateEntity,
         val enabledProfiles: List<BlockProfileEntity>,
-        val strictState: StrictModeEntity
+        val strictState: StrictModeEntity,
+        val webConfig: com.example.data.local.WebsiteGuardConfigEntity
     )
 
     companion object {

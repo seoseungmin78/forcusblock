@@ -29,7 +29,10 @@ data class SystemPermissionStatus(
     val usageAccessGranted: Boolean = false,
     val overlayGranted: Boolean = false,
     val notificationsGranted: Boolean = true,
-    val guardServiceRunning: Boolean = false
+    val guardServiceRunning: Boolean = false,
+    val dnsVpnRunning: Boolean = false,
+    val vpnPermissionPrepared: Boolean = false,
+    val privateDnsMode: String = ""
 ) {
     /**
      * Blocking works reliably whenever EITHER:
@@ -41,6 +44,10 @@ data class SystemPermissionStatus(
 
     val coreBlockingReady: Boolean
         get() = usageAccessGranted && overlayGranted
+
+    val isPrivateDnsStrictOrAuto: Boolean
+        get() = privateDnsMode.equals("hostname", ignoreCase = true) ||
+            privateDnsMode.equals("opportunistic", ignoreCase = true)
 }
 
 class UsageStatsProvider(
@@ -49,16 +56,24 @@ class UsageStatsProvider(
 ) {
     fun checkPermissionStatus(
         isServiceConnected: Boolean = FocusBlockAccessibilityService.isConnectedFlow.value,
-        isGuardRunning: Boolean = com.example.service.FocusGuardForegroundService.isRunningFlow.value
+        isGuardRunning: Boolean = com.example.service.FocusGuardForegroundService.isRunningFlow.value,
+        isDnsVpnRunning: Boolean = com.example.service.FocusDnsVpnService.isRunningFlow.value
     ): SystemPermissionStatus {
         val enabledInSystem = isAccessibilityServiceEnabled()
+        val vpnPrepared = runCatching { android.net.VpnService.prepare(context) == null }.getOrDefault(false)
+        val privateDns = runCatching {
+            Settings.Global.getString(context.contentResolver, "private_dns_mode").orEmpty()
+        }.getOrDefault("")
         return SystemPermissionStatus(
             accessibilityEnabled = enabledInSystem || isServiceConnected,
             accessibilityServiceConnected = isServiceConnected,
             usageAccessGranted = hasUsageStatsPermission(),
             overlayGranted = hasOverlayPermission(),
             notificationsGranted = hasNotificationPermission(),
-            guardServiceRunning = isGuardRunning
+            guardServiceRunning = isGuardRunning,
+            dnsVpnRunning = isDnsVpnRunning,
+            vpnPermissionPrepared = vpnPrepared,
+            privateDnsMode = privateDns
         )
     }
 

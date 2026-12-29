@@ -71,6 +71,13 @@ class FocusBlockAccessibilityService : AccessibilityService() {
         }
         if (app.enforcementEngine.isAlwaysSystemExempt(candidatePkg)) return
 
+        // Extract browser URL bar text on the main accessibility thread before launching IO work
+        val detectedBrowserUrl = if (WebsiteRuleEvaluator.isKnownBrowserPackage(candidatePkg)) {
+            extractBrowserUrlBarText(candidatePkg)
+        } else {
+            null
+        }
+
         serviceScope.launch {
             val blocked = evaluateAndEnforce(candidatePkg)
             if (blocked) {
@@ -81,8 +88,51 @@ class FocusBlockAccessibilityService : AccessibilityService() {
                         performGlobalAction(GLOBAL_ACTION_HOME)
                     }
                 }
+                return@launch
+            }
+
+            if (!detectedBrowserUrl.isNullOrBlank()) {
+                evaluateBrowserUrlAndEnforce(app, detectedBrowserUrl)
             }
         }
+    }
+
+    internal suspend fun evaluateBrowserUrlAndEnforce(
+        app: FocusBlockApp = application as FocusBlockApp,
+        rawUrl: String
+    ): Boolean {
+        val webConfig = app.repository.getWebsiteGuardConfigSnapshot()
+        if (!webConfig.isEnabled || !webConfig.blockBrowserUrlBar) return false
+        val enabledWebRules = app.repository.getEnabledBlockedWebsites()
+        if (enabledWebRules.isEmpty()) return false
+
+        val decision = WebsiteRuleEvaluator.evaluateBrowserUrl(rawUrl, enabledWebRules)
+        if (!decision.isBlocked) return false
+
+        return app.enforcementEngine.enforceBlockedWebsite(
+            domainOrUrl = WebsiteRuleEvaluator.normalizeDomainInput(rawUrl).ifBlank { rawUrl },
+            matchedLabel = decision.matchedLabel,
+            sourceLabel = "브라우저 우회 감지",
+            accessibilityService = this,
+            triggerHomeEjection = true
+        )
+    }
+
+    private fun extractBrowserUrlBarText(browserPkg: String): String? {
+        val viewIds = WebsiteRuleEvaluator.BROWSER_URL_BAR_VIEW_IDS[browserPkg] ?: return null
+        val root = runCatching { rootInActiveWindow }.getOrNull() ?: return null
+        for (viewId in viewIds) {
+            val nodes = runCatching { root.findAccessibilityNodeInfosByViewId(viewId) }.getOrNull()
+            if (!nodes.isNullOrEmpty()) {
+                for (node in nodes) {
+                    val text = node.text?.toString()?.trim()
+                    if (!text.isNullOrBlank()) {
+                        return text
+                    }
+                }
+            }
+        }
+        return null
     }
 
     private fun startForegroundMonitorLoop(app: FocusBlockApp) {

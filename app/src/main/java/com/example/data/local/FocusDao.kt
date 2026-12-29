@@ -67,4 +67,39 @@ interface FocusDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertBlockEvent(event: BlockEventEntity)
+
+    // Blocked Websites
+    @Query("SELECT * FROM blocked_websites ORDER BY createdAt DESC")
+    fun observeBlockedWebsites(): Flow<List<BlockedWebsiteEntity>>
+
+    @Query("SELECT * FROM blocked_websites")
+    suspend fun getAllBlockedWebsites(): List<BlockedWebsiteEntity>
+
+    @Query("SELECT * FROM blocked_websites WHERE isEnabled = 1")
+    suspend fun getEnabledBlockedWebsites(): List<BlockedWebsiteEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertBlockedWebsite(site: BlockedWebsiteEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertBlockedWebsites(sites: List<BlockedWebsiteEntity>)
+
+    @Query("UPDATE blocked_websites SET isEnabled = :enabled WHERE id = :id")
+    suspend fun setBlockedWebsiteEnabled(id: Long, enabled: Boolean)
+
+    @Query("DELETE FROM blocked_websites WHERE id = :id")
+    suspend fun deleteBlockedWebsiteById(id: Long)
+
+    @Query("DELETE FROM blocked_websites")
+    suspend fun clearAllBlockedWebsites()
+
+    // Website Guard Config
+    @Query("SELECT * FROM website_guard_config WHERE id = 1")
+    fun observeWebsiteGuardConfig(): Flow<WebsiteGuardConfigEntity?>
+
+    @Query("SELECT * FROM website_guard_config WHERE id = 1")
+    suspend fun getWebsiteGuardConfig(): WebsiteGuardConfigEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveWebsiteGuardConfig(config: WebsiteGuardConfigEntity)
 }

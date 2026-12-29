@@ -120,3 +120,35 @@ data class BlockEventEntity(
     val ruleName: String,
     val timestamp: Long = System.currentTimeMillis()
 )
+
+enum class WebsiteRuleType {
+    DOMAIN,
+    KEYWORD;
+
+    companion object {
+        fun fromStored(value: String): WebsiteRuleType =
+            entries.firstOrNull { it.name == value } ?: DOMAIN
+    }
+}
+
+@Entity(tableName = "blocked_websites")
+data class BlockedWebsiteEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val pattern: String,
+    val ruleType: String = WebsiteRuleType.DOMAIN.name,
+    val label: String = "",
+    val isEnabled: Boolean = true,
+    val createdAt: Long = System.currentTimeMillis()
+) {
+    val parsedRuleType: WebsiteRuleType
+        get() = WebsiteRuleType.fromStored(ruleType)
+}
+
+@Entity(tableName = "website_guard_config")
+data class WebsiteGuardConfigEntity(
+    @PrimaryKey val id: Int = 1,
+    val isEnabled: Boolean = false,
+    val blockDohResolvers: Boolean = true,
+    val blockBypassApps: Boolean = true,
+    val blockBrowserUrlBar: Boolean = true
+)

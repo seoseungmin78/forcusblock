@@ -249,4 +249,133 @@ class FocusBlockingRobolectricTest {
         val homeBtn = rootView.findViewById<android.view.View>(BlockShieldOverlayManager.ID_GO_HOME_BUTTON)
         assertFalse("Home button must be disabled during 10s Strict Mode mindful pause", homeBtn.isEnabled)
     }
+
+    @Test(timeout = 15_000)
+    fun websiteGuard_browserUrlInspection_blocksDomainAndKeywordBypass() = runBlocking {
+        app.repository.saveWebsiteGuardConfig(
+            com.example.data.local.WebsiteGuardConfigEntity(
+                isEnabled = true,
+                blockDohResolvers = true,
+                blockBypassApps = true,
+                blockBrowserUrlBar = true
+            )
+        )
+        app.repository.addBlockedWebsite(
+            pattern = "youtube.com",
+            ruleType = com.example.data.local.WebsiteRuleType.DOMAIN,
+            label = "유튜브"
+        )
+
+        val blocked = service.evaluateBrowserUrlAndEnforce(
+            app = app,
+            rawUrl = "https://m.youtube.com/shorts/bypass123"
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue("Browser URL inspection must block m.youtube.com even if DoH/Private DNS is active", blocked)
+        assertTrue("Website shield overlay must be attached", service.overlayManager.isShowing)
+
+        val events = app.repository.recentBlockEvents.first()
+        assertTrue(
+            "Website block event must be logged in Room v3 database",
+            events.any { it.packageName == "web:m.youtube.com" && it.ruleName == "웹사이트 차단" }
+        )
+    }
+
+    @Test(timeout = 15_000)
+    fun websiteGuard_antiBypass_blocksThirdPartyVpnAndTorApps() = runBlocking {
+        app.repository.stopQuickBlock()
+        app.repository.saveWebsiteGuardConfig(
+            com.example.data.local.WebsiteGuardConfigEntity(
+                isEnabled = true,
+                blockDohResolvers = true,
+                blockBypassApps = true,
+                blockBrowserUrlBar = true
+            )
+        )
+
+        val blockedVpn = service.evaluateAndEnforce("ch.protonvpn.android")
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue("Third-party VPN bypass app must be blocked when anti-bypass is enabled", blockedVpn)
+        assertTrue("Shield overlay must appear for blocked VPN app", service.overlayManager.isShowing)
+    }
+
+    @Test(timeout = 15_000)
+    fun blockedAppIconState_andWidgetBitmapRenderer_workCleanly() {
+        val quickState = com.example.data.local.QuickBlockStateEntity(
+            isActive = true,
+            endTimeMillis = System.currentTimeMillis() + 60_000L,
+            totalDurationMillis = 60_000L,
+            selectedPackagesCsv = "com.google.android.youtube",
+            listMode = AppListMode.BLOCKLIST.name
+        )
+        val uiState = com.example.ui.viewmodel.FocusUiState(
+            nowMillis = System.currentTimeMillis(),
+            quickBlock = quickState,
+            globalAllowlist = com.example.data.local.GlobalAllowlistEntity(
+                allowedPackagesCsv = "com.android.dialer",
+                defaultsInitialized = true
+            )
+        )
+
+        assertTrue(
+            "Actively blocked app must switch icon to dimmed+locked state",
+            uiState.isPackageCurrentlyBlocked("com.google.android.youtube")
+        )
+        assertFalse(
+            "Unblocked app must keep normal vibrant icon state",
+            uiState.isPackageCurrentlyBlocked("com.android.calculator2")
+        )
+        assertFalse(
+            "Global always-allowed app must never show as blocked",
+            uiState.isPackageCurrentlyBlocked("com.android.dialer")
+        )
+
+        val blockedBmp = com.example.widget.FocusStatusWidgetProvider.renderStyledAppIconBitmap(
+            app = app,
+            pkg = "com.google.android.youtube",
+            isBlocked = true
+        )
+        assertEquals(112, blockedBmp.width)
+        assertEquals(112, blockedBmp.height)
+        assertEquals(android.graphics.Bitmap.Config.ARGB_8888, blockedBmp.config)
+    }
+
+    @Test(timeout = 15_000)
+    fun top300Websites_batchInsertDeduplicateAndClearAll_workInRoom() = runBlocking {
+        val pairs = com.example.service.TopWebsitesCatalog.ALL_TOP_300.map { it.domain to it.label }
+        val firstInserted = app.repository.addBlockedWebsitesBatch(pairs)
+        assertEquals("First batch import should insert all 300 sites", 300, firstInserted)
+
+        val secondInserted = app.repository.addBlockedWebsitesBatch(pairs)
+        assertEquals("Re-importing same 300 sites should add 0 duplicates", 0, secondInserted)
+
+        val stored = app.repository.blockedWebsites.first()
+        assertEquals(300, stored.size)
+
+        app.repository.clearAllBlockedWebsites()
+        assertEquals(0, app.repository.blockedWebsites.first().size)
+    }
+
+    @Test(timeout = 15_000)
+    fun focusLauncherActivity_launchesCleanly_andHomeAliasStartsDisabled() {
+        val aliasComponent = android.content.ComponentName(
+            app,
+            com.example.ui.viewmodel.FocusViewModel.HOME_LAUNCHER_ALIAS_CLASS
+        )
+        val initialState = app.packageManager.getComponentEnabledSetting(aliasComponent)
+        assertFalse(
+            "Opt-in Default Home Launcher alias must NOT be enabled by default",
+            initialState == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        )
+
+        val controller = Robolectric.buildActivity(FocusLauncherActivity::class.java)
+            .create()
+            .start()
+            .resume()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertFalse("FocusLauncherActivity must remain active and not finish on launch", controller.get().isFinishing)
+        controller.pause().stop().destroy()
+    }
 }

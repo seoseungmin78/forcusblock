@@ -1,8 +1,10 @@
 package com.example
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -22,10 +24,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +51,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -63,11 +68,13 @@ import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.InsightsScreen
 import com.example.ui.screens.SchedulesScreen
 import com.example.ui.screens.StrictModeScreen
+import com.example.ui.screens.WebsitesScreen
 import com.example.ui.theme.FocusBlockTheme
 import com.example.ui.viewmodel.FocusViewModel
 
 const val ROUTE_HOME = "home"
 const val ROUTE_SCHEDULES = "schedules"
+const val ROUTE_WEBSITES = "websites"
 const val ROUTE_STRICT = "strict"
 const val ROUTE_INSIGHTS = "insights"
 
@@ -109,7 +116,13 @@ private fun FocusBlockAppShell(
         viewModel.refreshSystemStatusAndUsage()
     }
 
-    // Refresh live Accessibility / UsageStats / Overlay permission status whenever returning from Settings
+    val vpnPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        viewModel.onVpnConsentResult(result.resultCode == Activity.RESULT_OK)
+    }
+
+    // Refresh live Accessibility / UsageStats / Overlay / VPN status whenever returning from Settings
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -141,6 +154,13 @@ private fun FocusBlockAppShell(
                 selectedIcon = Icons.Rounded.Schedule,
                 unselectedIcon = Icons.Outlined.Schedule,
                 testTag = "nav_schedules"
+            ),
+            FocusNavDestination(
+                route = ROUTE_WEBSITES,
+                labelRes = R.string.nav_websites,
+                selectedIcon = Icons.Rounded.Public,
+                unselectedIcon = Icons.Outlined.Public,
+                testTag = "nav_websites"
             ),
             FocusNavDestination(
                 route = ROUTE_STRICT,
@@ -226,6 +246,70 @@ private fun FocusBlockAppShell(
         Unit
     }
 
+    val openNetworkSettings = {
+        val opened = runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_WIRELESS_SETTINGS).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+            )
+        }.isSuccess
+        if (!opened) {
+            runCatching {
+                context.startActivity(
+                    Intent(Settings.ACTION_SETTINGS).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                    }
+                )
+            }
+        }
+        Unit
+    }
+
+    val openFocusLauncher = {
+        runCatching {
+            context.startActivity(
+                Intent(context, FocusLauncherActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+            )
+        }
+        Unit
+    }
+
+    val openHomeAppSettings = {
+        val opened = runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_HOME_SETTINGS).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+            )
+        }.isSuccess
+        if (!opened) {
+            runCatching {
+                context.startActivity(
+                    Intent(Settings.ACTION_SETTINGS).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                    }
+                )
+            }
+        }
+        Unit
+    }
+
+    val toggleWebsiteGuardWithVpnConsent: (Boolean) -> Unit = { enabled ->
+        if (enabled) {
+            val prepareIntent = runCatching { VpnService.prepare(context) }.getOrNull()
+            if (prepareIntent != null) {
+                vpnPermissionLauncher.launch(prepareIntent)
+            } else {
+                viewModel.setWebsiteGuardEnabled(true)
+            }
+        } else {
+            viewModel.setWebsiteGuardEnabled(false)
+        }
+    }
+
     val requestNotifications = {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -291,7 +375,13 @@ private fun FocusBlockAppShell(
                                         contentDescription = stringResource(dest.labelRes)
                                     )
                                 },
-                                label = { Text(stringResource(dest.labelRes)) },
+                                label = {
+                                    Text(
+                                        text = stringResource(dest.labelRes),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
                                 modifier = Modifier.testTag(dest.testTag)
                             )
                         }
@@ -345,7 +435,10 @@ private fun FocusBlockAppShell(
                                 onOpenOverlayPermissionSettings = openOverlayPermissionSettings,
                                 onRequestNotificationPermission = requestNotifications,
                                 onOpenPermissionDialog = viewModel::openPermissionDialog,
-                                onRunOverlaySelfTest = viewModel::runLiveOverlaySelfTest
+                                onRunOverlaySelfTest = viewModel::runLiveOverlaySelfTest,
+                                onOpenFocusLauncher = openFocusLauncher,
+                                onToggleHomeLauncherAlias = viewModel::setHomeLauncherAliasEnabled,
+                                onOpenHomeAppSettings = openHomeAppSettings
                             )
                         }
                         composable(ROUTE_SCHEDULES) {
@@ -355,6 +448,21 @@ private fun FocusBlockAppShell(
                                 onSaveProfile = viewModel::saveProfile,
                                 onToggleProfile = viewModel::toggleProfileEnabled,
                                 onDeleteProfile = viewModel::deleteProfile
+                            )
+                        }
+                        composable(ROUTE_WEBSITES) {
+                            WebsitesScreen(
+                                uiState = uiState,
+                                onToggleWebsiteGuard = toggleWebsiteGuardWithVpnConsent,
+                                onUpdateWebsiteGuardConfig = viewModel::updateWebsiteGuardConfig,
+                                onAddWebsiteRule = viewModel::addWebsiteRule,
+                                onApplyPresetBundle = viewModel::applyWebsitePresetBundle,
+                                onAddTopWebsitesBatch = viewModel::addTopWebsitesBatch,
+                                onClearAllWebsites = viewModel::clearAllBlockedWebsites,
+                                onToggleWebsiteRule = viewModel::toggleWebsiteRule,
+                                onDeleteWebsiteRule = viewModel::deleteWebsiteRule,
+                                onOpenNetworkSettings = openNetworkSettings,
+                                onOpenAccessibilitySettings = openAccessibilitySettings
                             )
                         }
                         composable(ROUTE_STRICT) {

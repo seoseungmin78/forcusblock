@@ -148,5 +148,6 @@ class FocusNotificationHelper(private val context: Context) {
         private const val NOTIF_ID_QUICK_BLOCK = 1001
         private const val NOTIF_ID_BLOCK_ALERT = 1002
         const val NOTIF_ID_GUARD_SERVICE = 1003
+        const val NOTIF_ID_DNS_VPN = 1004
     }
 }

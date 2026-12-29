@@ -3,10 +3,13 @@ package com.example.data.repository
 import com.example.data.local.AppListMode
 import com.example.data.local.BlockEventEntity
 import com.example.data.local.BlockProfileEntity
+import com.example.data.local.BlockedWebsiteEntity
 import com.example.data.local.FocusDao
 import com.example.data.local.GlobalAllowlistEntity
 import com.example.data.local.QuickBlockStateEntity
 import com.example.data.local.StrictModeEntity
+import com.example.data.local.WebsiteGuardConfigEntity
+import com.example.data.local.WebsiteRuleType
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
@@ -27,6 +30,11 @@ class FocusRepository(private val dao: FocusDao) {
         dao.observeStrictModeState().map { it ?: StrictModeEntity() }
 
     val recentBlockEvents: Flow<List<BlockEventEntity>> = dao.observeRecentBlockEvents()
+
+    val blockedWebsites: Flow<List<BlockedWebsiteEntity>> = dao.observeBlockedWebsites()
+
+    val websiteGuardConfig: Flow<WebsiteGuardConfigEntity> =
+        dao.observeWebsiteGuardConfig().map { it ?: WebsiteGuardConfigEntity() }
 
     fun observeLastSevenDaysEvents(): Flow<List<BlockEventEntity>> {
         val cal = Calendar.getInstance().apply {
@@ -172,5 +180,70 @@ class FocusRepository(private val dao: FocusDao) {
                 timestamp = System.currentTimeMillis()
             )
         )
+    }
+
+    suspend fun getEnabledBlockedWebsites(): List<BlockedWebsiteEntity> =
+        dao.getEnabledBlockedWebsites()
+
+    suspend fun getWebsiteGuardConfigSnapshot(): WebsiteGuardConfigEntity =
+        dao.getWebsiteGuardConfig() ?: WebsiteGuardConfigEntity()
+
+    suspend fun saveWebsiteGuardConfig(config: WebsiteGuardConfigEntity) {
+        dao.saveWebsiteGuardConfig(config.copy(id = 1))
+    }
+
+    suspend fun addBlockedWebsite(
+        pattern: String,
+        ruleType: WebsiteRuleType,
+        label: String = ""
+    ): Long {
+        return dao.upsertBlockedWebsite(
+            BlockedWebsiteEntity(
+                pattern = pattern,
+                ruleType = ruleType.name,
+                label = label.ifBlank { pattern },
+                isEnabled = true
+            )
+        )
+    }
+
+    suspend fun addBlockedWebsitesBatch(items: List<Pair<String, String>>): Int {
+        if (items.isEmpty()) return 0
+        val existingDomains = dao.getAllBlockedWebsites()
+            .filter { it.parsedRuleType == WebsiteRuleType.DOMAIN }
+            .map { it.pattern.lowercase() }
+            .toMutableSet()
+        val now = System.currentTimeMillis()
+        val toInsert = mutableListOf<BlockedWebsiteEntity>()
+        items.forEachIndexed { index, (domain, label) ->
+            val clean = domain.trim().lowercase()
+            if (clean.length >= 2 && existingDomains.add(clean)) {
+                toInsert.add(
+                    BlockedWebsiteEntity(
+                        pattern = clean,
+                        ruleType = WebsiteRuleType.DOMAIN.name,
+                        label = label.ifBlank { clean },
+                        isEnabled = true,
+                        createdAt = now + index
+                    )
+                )
+            }
+        }
+        if (toInsert.isNotEmpty()) {
+            dao.upsertBlockedWebsites(toInsert)
+        }
+        return toInsert.size
+    }
+
+    suspend fun setBlockedWebsiteEnabled(id: Long, enabled: Boolean) {
+        dao.setBlockedWebsiteEnabled(id, enabled)
+    }
+
+    suspend fun deleteBlockedWebsite(id: Long) {
+        dao.deleteBlockedWebsiteById(id)
+    }
+
+    suspend fun clearAllBlockedWebsites() {
+        dao.clearAllBlockedWebsites()
     }
 }
