@@ -77,6 +77,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.local.AppPreferencesEntity
 import com.example.data.local.GlobalAllowlistEntity
 import com.example.data.local.QuickBlockStateEntity
 import com.example.data.repository.InstalledAppInfo
@@ -88,6 +89,8 @@ import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.MintAccent
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.StrictAmberLight
+import com.example.ui.theme.focusHomeThemeStyle
+import com.example.ui.theme.resolveDarkTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -110,9 +113,17 @@ class FocusLauncherActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        val app = applicationContext as FocusBlockApp
         setContent {
-            FocusBlockTheme(darkTheme = true) {
+            val prefs by app.repository.appPreferences.collectAsStateWithLifecycle(
+                initialValue = AppPreferencesEntity()
+            )
+            FocusBlockTheme(
+                darkTheme = resolveDarkTheme(prefs.parsedThemeMode),
+                colorTheme = prefs.parsedColorTheme
+            ) {
                 FocusLauncherScreen(
+                    preferences = prefs,
                     onOpenFocusSettings = {
                         val intent = Intent(this, MainActivity::class.java).apply {
                             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -136,6 +147,7 @@ class FocusLauncherActivity : ComponentActivity() {
 
 @Composable
 private fun FocusLauncherScreen(
+    preferences: AppPreferencesEntity,
     onOpenFocusSettings: () -> Unit,
     onOpenHomeAppChooser: () -> Unit
 ) {
@@ -144,6 +156,9 @@ private fun FocusLauncherScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val themeStyle = remember(preferences.focusHomeTheme) {
+        focusHomeThemeStyle(preferences.parsedFocusHomeTheme)
+    }
 
     val quickBlock by app.repository.quickBlockState.collectAsStateWithLifecycle(
         initialValue = QuickBlockStateEntity()
@@ -157,13 +172,14 @@ private fun FocusLauncherScreen(
     var installedApps by remember { mutableStateOf<List<InstalledAppInfo>>(emptyList()) }
     var isLoadingApps by remember { mutableStateOf(true) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
-    var selectedFilter by rememberSaveable { mutableStateOf(LauncherFilter.ALL) }
+    var selectedFilter by rememberSaveable { mutableStateOf(LauncherFilter.ALLOWED) }
 
-    // 1-second ticker so countdown & dimmed/unlocked icon states stay live
-    LaunchedEffect(Unit) {
+    // Battery-friendly adaptive ticker: 1s only when countdown running, else 15s
+    LaunchedEffect(quickBlock.isActive, quickBlock.endTimeMillis) {
         while (true) {
-            nowMillis = System.currentTimeMillis()
-            delay(1000L)
+            val now = System.currentTimeMillis()
+            nowMillis = now
+            delay(if (quickBlock.isCurrentlyRunning(now)) 1000L else 15_000L)
         }
     }
 
@@ -238,15 +254,7 @@ private fun FocusLauncherScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xFF0A0F1C),
-                            ObsidianBg,
-                            Color(0xFF060910)
-                        )
-                    )
-                )
+                .background(Brush.verticalGradient(themeStyle.gradientColors))
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .imePadding()
         ) {
@@ -261,9 +269,9 @@ private fun FocusLauncherScreen(
                 ) {
                     Surface(
                         color = if (blockedCount > 0) {
-                            MintAccent.copy(alpha = 0.16f)
+                            themeStyle.accent.copy(alpha = 0.18f)
                         } else {
-                            Color.White.copy(alpha = 0.08f)
+                            themeStyle.chipSurface
                         },
                         shape = RoundedCornerShape(999.dp),
                         modifier = Modifier
@@ -271,9 +279,9 @@ private fun FocusLauncherScreen(
                             .border(
                                 width = 1.dp,
                                 color = if (blockedCount > 0) {
-                                    MintAccent.copy(alpha = 0.45f)
+                                    themeStyle.accent.copy(alpha = 0.50f)
                                 } else {
-                                    Color.White.copy(alpha = 0.14f)
+                                    themeStyle.cardBorder
                                 },
                                 shape = RoundedCornerShape(999.dp)
                             )
@@ -290,7 +298,7 @@ private fun FocusLauncherScreen(
                                 modifier = Modifier
                                     .size(8.dp)
                                     .clip(CircleShape)
-                                    .background(if (blockedCount > 0) MintAccent else CobaltLight)
+                                    .background(if (blockedCount > 0) themeStyle.accent else CobaltLight)
                             )
                             Text(
                                 text = when {
@@ -302,7 +310,7 @@ private fun FocusLauncherScreen(
                                     fontFamily = if (isQuickRunning) JetBrainsMonoFamily else MaterialTheme.typography.labelLarge.fontFamily,
                                     fontWeight = FontWeight.SemiBold
                                 ),
-                                color = Color.White,
+                                color = themeStyle.primaryText,
                                 maxLines = 1
                             )
                         }
@@ -319,11 +327,11 @@ private fun FocusLauncherScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Home,
                                 contentDescription = "기본 홈 앱 변경",
-                                tint = Color.White.copy(alpha = 0.85f)
+                                tint = themeStyle.primaryText
                             )
                         }
                         Surface(
-                            color = Color.White.copy(alpha = 0.1f),
+                            color = themeStyle.chipSurface,
                             shape = RoundedCornerShape(999.dp),
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
@@ -339,13 +347,13 @@ private fun FocusLauncherScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Tune,
                                     contentDescription = "포커스블록 설정",
-                                    tint = Color.White,
+                                    tint = themeStyle.primaryText,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
                                     text = "차단 설정",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = Color.White,
+                                    color = themeStyle.primaryText,
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
@@ -364,6 +372,10 @@ private fun FocusLauncherScreen(
                         label = "${LauncherFilter.ALL.label} $totalCount",
                         selected = selectedFilter == LauncherFilter.ALL,
                         accent = CobaltLight,
+                        primaryText = themeStyle.primaryText,
+                        secondaryText = themeStyle.secondaryText,
+                        chipSurface = themeStyle.chipSurface,
+                        cardBorder = themeStyle.cardBorder,
                         onClick = { selectedFilter = LauncherFilter.ALL },
                         testTag = "launcher_filter_all"
                     )
@@ -371,6 +383,10 @@ private fun FocusLauncherScreen(
                         label = "${LauncherFilter.ALLOWED.label} $allowedCount",
                         selected = selectedFilter == LauncherFilter.ALLOWED,
                         accent = MintAccent,
+                        primaryText = themeStyle.primaryText,
+                        secondaryText = themeStyle.secondaryText,
+                        chipSurface = themeStyle.chipSurface,
+                        cardBorder = themeStyle.cardBorder,
                         onClick = { selectedFilter = LauncherFilter.ALLOWED },
                         testTag = "launcher_filter_allowed"
                     )
@@ -378,6 +394,10 @@ private fun FocusLauncherScreen(
                         label = "${LauncherFilter.BLOCKED.label} $blockedCount",
                         selected = selectedFilter == LauncherFilter.BLOCKED,
                         accent = StrictAmberLight,
+                        primaryText = themeStyle.primaryText,
+                        secondaryText = themeStyle.secondaryText,
+                        chipSurface = themeStyle.chipSurface,
+                        cardBorder = themeStyle.cardBorder,
                         onClick = { selectedFilter = LauncherFilter.BLOCKED },
                         testTag = "launcher_filter_blocked"
                     )
@@ -457,6 +477,7 @@ private fun FocusLauncherScreen(
                                     LauncherAppTile(
                                         appInfo = appInfo,
                                         isBlocked = isBlocked,
+                                        textColor = themeStyle.primaryText,
                                         appsProvider = app.appsProvider,
                                         onClick = {
                                             if (isBlocked) {
@@ -500,10 +521,10 @@ private fun FocusLauncherScreen(
                             .fillMaxWidth()
                             .height(50.dp)
                             .clip(RoundedCornerShape(999.dp))
-                            .background(Color.White.copy(alpha = 0.12f))
+                            .background(themeStyle.searchBarSurface)
                             .border(
                                 width = 1.dp,
-                                color = Color.White.copy(alpha = 0.16f),
+                                color = themeStyle.cardBorder,
                                 shape = RoundedCornerShape(999.dp)
                             )
                             .padding(horizontal = 16.dp),
@@ -513,14 +534,14 @@ private fun FocusLauncherScreen(
                         Icon(
                             imageVector = Icons.Rounded.Search,
                             contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.65f),
+                            tint = themeStyle.secondaryText,
                             modifier = Modifier.size(20.dp)
                         )
                         Box(modifier = Modifier.weight(1f)) {
                             if (searchQuery.isEmpty()) {
                                 Text(
                                     text = "검색",
-                                    color = Color.White.copy(alpha = 0.55f),
+                                    color = themeStyle.secondaryText,
                                     style = MaterialTheme.typography.bodyLarge
                                 )
                             }
@@ -529,10 +550,10 @@ private fun FocusLauncherScreen(
                                 onValueChange = { searchQuery = it },
                                 singleLine = true,
                                 textStyle = TextStyle(
-                                    color = Color.White,
+                                    color = themeStyle.primaryText,
                                     fontSize = 16.sp
                                 ),
-                                cursorBrush = SolidColor(MintAccent),
+                                cursorBrush = SolidColor(themeStyle.accent),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("launcher_search_input")
@@ -546,7 +567,7 @@ private fun FocusLauncherScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
                                     contentDescription = "검색어 지우기",
-                                    tint = Color.White.copy(alpha = 0.75f),
+                                    tint = themeStyle.secondaryText,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -581,17 +602,21 @@ private fun LauncherFilterPill(
     label: String,
     selected: Boolean,
     accent: Color,
+    primaryText: Color,
+    secondaryText: Color,
+    chipSurface: Color,
+    cardBorder: Color,
     onClick: () -> Unit,
     testTag: String
 ) {
     Surface(
-        color = if (selected) accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.07f),
+        color = if (selected) accent.copy(alpha = 0.22f) else chipSurface,
         shape = RoundedCornerShape(999.dp),
         modifier = Modifier
             .minimumInteractiveComponentSize()
             .border(
                 width = 1.dp,
-                color = if (selected) accent.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.12f),
+                color = if (selected) accent.copy(alpha = 0.65f) else cardBorder,
                 shape = RoundedCornerShape(999.dp)
             )
             .clip(RoundedCornerShape(999.dp))
@@ -602,7 +627,7 @@ private fun LauncherFilterPill(
             text = label,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) Color.White else Color.White.copy(alpha = 0.72f),
+            color = if (selected) primaryText else secondaryText,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
         )
     }
@@ -612,6 +637,7 @@ private fun LauncherFilterPill(
 private fun LauncherAppTile(
     appInfo: InstalledAppInfo,
     isBlocked: Boolean,
+    textColor: Color,
     appsProvider: com.example.data.repository.InstalledAppsProvider,
     onClick: () -> Unit
 ) {
@@ -636,9 +662,9 @@ private fun LauncherAppTile(
             text = appInfo.appName,
             style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
             color = if (isBlocked) {
-                Color.White.copy(alpha = 0.42f)
+                textColor.copy(alpha = 0.42f)
             } else {
-                Color.White.copy(alpha = 0.94f)
+                textColor.copy(alpha = 0.94f)
             },
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

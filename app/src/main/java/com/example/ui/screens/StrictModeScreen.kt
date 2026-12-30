@@ -55,8 +55,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.repository.InstalledAppsProvider
 import com.example.service.FocusRuleEvaluator
 import com.example.ui.components.CountdownArcGauge
+import com.example.ui.components.EmergencyPassCard
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.StrictAmber
@@ -72,7 +74,9 @@ private data class StrictDurationOption(
 @Composable
 fun StrictModeScreen(
     uiState: FocusUiState,
+    appsProvider: InstalledAppsProvider,
     onActivateStrictMode: (Long, Boolean, Boolean, Boolean) -> Unit,
+    onActivateEmergencyPass: (String, String, Int) -> Unit = { _, _, _ -> },
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -260,6 +264,15 @@ fun StrictModeScreen(
                         }
                     }
                 }
+            }
+
+            // 1-Time Emergency Temporary Unlock Pass (safe escape hatch for bank/auth during Strict Mode)
+            item {
+                EmergencyPassCard(
+                    uiState = uiState,
+                    appsProvider = appsProvider,
+                    onActivateEmergencyPass = onActivateEmergencyPass
+                )
             }
 
             // Protection Rules Card

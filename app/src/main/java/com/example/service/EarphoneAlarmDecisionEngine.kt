@@ -17,19 +17,54 @@ data class AlarmOutputDecision(
     val shouldVibrate: Boolean,
     val suppressedByUnpluggedEarphone: Boolean,
     val suppressedBySilentOrVibrateMode: Boolean,
+    val suppressedByActiveCall: Boolean = false,
+    val statusBadgeText: String
+)
+
+enum class LiveSoundTransitionAction {
+    KEEP,
+    STOP_SOUND,
+    START_OR_SWITCH_TO_EARPHONE_MEDIA,
+    START_OR_SWITCH_TO_SPEAKER_ALARM
+}
+
+enum class LiveVibrationTransitionAction {
+    KEEP,
+    START_VIBRATION,
+    STOP_VIBRATION
+}
+
+data class LiveRingingTransition(
+    val soundAction: LiveSoundTransitionAction,
+    val vibrationAction: LiveVibrationTransitionAction,
+    val nextDecision: AlarmOutputDecision,
     val statusBadgeText: String
 )
 
 /**
- * Pure, framework-independent decision & scheduling math for Earphone Alarms.
+ * Pure, framework-independent decision, dynamic call/earphone/speaker transition, and
+ * scheduling math for Earphone Alarms.
  */
 object EarphoneAlarmDecisionEngine {
 
     fun evaluateAlarmOutput(
         alarm: EarphoneAlarmEntity,
         isEarphoneConnected: Boolean,
-        ringerMode: RingerModeState
+        ringerMode: RingerModeState,
+        isInCall: Boolean = false
     ): AlarmOutputDecision {
+        if (isInCall) {
+            return AlarmOutputDecision(
+                shouldPlaySound = false,
+                useEarphoneOnlyMediaStream = isEarphoneConnected,
+                shouldVibrate = false,
+                suppressedByUnpluggedEarphone = false,
+                suppressedBySilentOrVibrateMode = false,
+                suppressedByActiveCall = true,
+                statusBadgeText = "통화 중 · 알람 소리·진동 일시 정지"
+            )
+        }
+
         val blockedByUnplugged = alarm.earphoneOnly && !isEarphoneConnected
         val blockedByRingerMode = ringerMode != RingerModeState.NORMAL && !alarm.ringInSilentOrVibrate
         val shouldPlaySound = !blockedByUnplugged && !blockedByRingerMode && alarm.clampedVolumePercent > 0
@@ -62,7 +97,86 @@ object EarphoneAlarmDecisionEngine {
             shouldVibrate = shouldVibrate,
             suppressedByUnpluggedEarphone = blockedByUnplugged,
             suppressedBySilentOrVibrateMode = blockedByRingerMode,
+            suppressedByActiveCall = false,
             statusBadgeText = statusBadgeText
+        )
+    }
+
+    /**
+     * Computes exact audio/vibration actions whenever earphone connection, phone call state,
+     * audio focus, or ringer mode changes WHILE an alarm is actively ringing:
+     *
+     * 1) Call starts (or AudioFocus lost) -> immediately stops sound & vibration.
+     * 2) Call ends -> automatically resumes sound/vibration if conditions allow.
+     * 3) Earphone unplugged while ringing (earphoneOnly=true) -> immediately stops sound (zero speaker leak).
+     * 4) Earphone plugged in while ringing silently (earphoneOnly=true) -> starts sound exclusively on earphones.
+     * 5) Earphone unplugged while ringing (earphoneOnly=false) -> switches stream from USAGE_MEDIA to USAGE_ALARM.
+     * 6) Earphone plugged in while ringing on speaker (earphoneOnly=false) -> switches stream from USAGE_ALARM to USAGE_MEDIA.
+     * 7) Ringer mode toggled mid-ring -> starts or stops sound according to alarm.ringInSilentOrVibrate.
+     */
+    fun computeLiveRingingTransition(
+        alarm: EarphoneAlarmEntity,
+        isEarphoneConnected: Boolean,
+        ringerMode: RingerModeState,
+        isInCall: Boolean,
+        isAudioFocusLost: Boolean,
+        wasSoundPlaying: Boolean,
+        wasUsingMediaStream: Boolean,
+        wasVibrating: Boolean
+    ): LiveRingingTransition {
+        val callOrFocusBlocked = isInCall || isAudioFocusLost
+        val next = evaluateAlarmOutput(
+            alarm = alarm,
+            isEarphoneConnected = isEarphoneConnected,
+            ringerMode = ringerMode,
+            isInCall = callOrFocusBlocked
+        )
+
+        val soundAction = when {
+            !next.shouldPlaySound && wasSoundPlaying -> LiveSoundTransitionAction.STOP_SOUND
+            !next.shouldPlaySound -> LiveSoundTransitionAction.KEEP
+            !wasSoundPlaying -> {
+                if (next.useEarphoneOnlyMediaStream) {
+                    LiveSoundTransitionAction.START_OR_SWITCH_TO_EARPHONE_MEDIA
+                } else {
+                    LiveSoundTransitionAction.START_OR_SWITCH_TO_SPEAKER_ALARM
+                }
+            }
+            next.useEarphoneOnlyMediaStream != wasUsingMediaStream -> {
+                if (next.useEarphoneOnlyMediaStream) {
+                    LiveSoundTransitionAction.START_OR_SWITCH_TO_EARPHONE_MEDIA
+                } else {
+                    LiveSoundTransitionAction.START_OR_SWITCH_TO_SPEAKER_ALARM
+                }
+            }
+            else -> LiveSoundTransitionAction.KEEP
+        }
+
+        val vibrationAction = when {
+            next.shouldVibrate && !wasVibrating -> LiveVibrationTransitionAction.START_VIBRATION
+            !next.shouldVibrate && wasVibrating -> LiveVibrationTransitionAction.STOP_VIBRATION
+            else -> LiveVibrationTransitionAction.KEEP
+        }
+
+        val badge = when {
+            next.suppressedByActiveCall && isInCall -> "통화 중 · 알람 소리·진동 일시 정지"
+            next.suppressedByActiveCall && isAudioFocusLost -> "다른 오디오/통화 감지 · 알람 일시 정지"
+            soundAction == LiveSoundTransitionAction.STOP_SOUND && next.suppressedByUnpluggedEarphone ->
+                "이어폰 분리 감지 · 스피커 누출 방지됨"
+            soundAction == LiveSoundTransitionAction.START_OR_SWITCH_TO_EARPHONE_MEDIA && !wasSoundPlaying ->
+                "이어폰 연결 감지 · 이어폰으로 재생 시작"
+            soundAction == LiveSoundTransitionAction.START_OR_SWITCH_TO_EARPHONE_MEDIA && wasSoundPlaying ->
+                "이어폰 연결 감지 · 이어폰 단독 재생 전환"
+            soundAction == LiveSoundTransitionAction.START_OR_SWITCH_TO_SPEAKER_ALARM && wasSoundPlaying ->
+                "이어폰 분리 · 스피커로 알람 전환"
+            else -> next.statusBadgeText
+        }
+
+        return LiveRingingTransition(
+            soundAction = soundAction,
+            vibrationAction = vibrationAction,
+            nextDecision = next,
+            statusBadgeText = badge
         )
     }
 

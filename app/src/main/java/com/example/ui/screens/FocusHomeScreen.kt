@@ -1,0 +1,1219 @@
+package com.example.ui.screens
+
+import android.content.Intent
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.example.data.local.HomeFolderEntity
+import com.example.data.repository.InstalledAppInfo
+import com.example.data.repository.InstalledAppsProvider
+import com.example.service.FocusRuleEvaluator
+import com.example.service.SmartAppCategorizer
+import com.example.ui.components.AppIconView
+import com.example.ui.components.AppPickerMode
+import com.example.ui.components.AppPickerSheet
+import com.example.ui.components.BlockedAppsFolderTileView
+import com.example.ui.components.ExpandedBlockedAppsFolderDialog
+import com.example.ui.theme.FocusHomeThemeStyle
+import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.focusHomeThemeStyle
+import com.example.ui.viewmodel.FocusUiState
+
+private val FOLDER_COLOR_SWATCHES = listOf(
+    "#2558FF" to Color(0xFF2558FF),
+    "#0D9488" to Color(0xFF0D9488),
+    "#D97706" to Color(0xFFD97706),
+    "#E11D48" to Color(0xFFE11D48),
+    "#7C3AED" to Color(0xFF7C3AED),
+    "#475569" to Color(0xFF475569)
+)
+
+private fun parseFolderTint(hex: String, fallback: Color): Color {
+    return FOLDER_COLOR_SWATCHES.firstOrNull { it.first.equals(hex, ignoreCase = true) }?.second
+        ?: runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrDefault(fallback)
+}
+
+private sealed interface FocusHomeGridItem {
+    val stableKey: String
+
+    data class FolderTile(
+        val folder: HomeFolderEntity,
+        val usableApps: List<InstalledAppInfo>,
+        val blockedCountInFolder: Int
+    ) : FocusHomeGridItem {
+        override val stableKey: String = "folder_${folder.id}"
+    }
+
+    data class BlockedAppsFolderTile(
+        val blockedApps: List<InstalledAppInfo>
+    ) : FocusHomeGridItem {
+        override val stableKey: String = "blocked_apps_smart_folder"
+    }
+
+    data class AppTile(
+        val app: InstalledAppInfo
+    ) : FocusHomeGridItem {
+        override val stableKey: String = "app_${app.packageName}"
+    }
+}
+
+/**
+ * In-App Focus Home tab:
+ * - Shows ONLY currently usable (unblocked) apps so actively blocked distractions stay out of sight.
+ * - Supports Android-style app folders with 2x2 mini-icon previews and a floating expanded folder modal.
+ * - Supports customizable Focus Home themes independently from the main app theme.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun FocusHomeScreen(
+    uiState: FocusUiState,
+    appsProvider: InstalledAppsProvider,
+    onOpenHomeThemeSheet: () -> Unit,
+    onOpenQuickBlockTab: () -> Unit,
+    onSaveFolder: (HomeFolderEntity) -> Unit,
+    onDeleteFolder: (HomeFolderEntity) -> Unit,
+    onAutoOrganizeFolders: () -> Unit = {},
+    onActivateEmergencyPass: (String, String, Int) -> Unit = { _, _, _ -> },
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val isImeVisible = WindowInsets.isImeVisible
+
+    val homeTheme = uiState.appPreferences.parsedFocusHomeTheme
+    val themeStyle = remember(homeTheme) { focusHomeThemeStyle(homeTheme) }
+
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var isSearchFocused by remember { mutableStateOf(false) }
+    var wasImeVisible by remember { mutableStateOf(false) }
+
+    var openedFolderId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var isBlockedFolderOpen by rememberSaveable { mutableStateOf(false) }
+    var editingFolderMeta by remember { mutableStateOf<HomeFolderEntity?>(null) }
+    var isCreatingNewFolder by remember { mutableStateOf(false) }
+    var pickingAppsForFolder by remember { mutableStateOf<HomeFolderEntity?>(null) }
+    var pendingNewFolderName by remember { mutableStateOf("") }
+    var pendingNewFolderColor by remember { mutableStateOf("#2558FF") }
+    var isPickingAppsForNewFolder by remember { mutableStateOf(false) }
+    var showAutoFolderPreview by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isImeVisible) {
+        if (wasImeVisible && !isImeVisible && isSearchFocused) {
+            focusManager.clearFocus()
+        }
+        wasImeVisible = isImeVisible
+    }
+
+    // Back dismisses IME first if search keyboard is open
+    BackHandler(enabled = isImeVisible || isSearchFocused) {
+        keyboardController?.hide()
+        focusManager.clearFocus()
+    }
+
+    val installedByPkg = remember(uiState.installedApps) {
+        uiState.installedApps.associateBy { it.packageName }
+    }
+
+    // Split installed apps into currently usable (unblocked) and currently blocked lists
+    val (usableApps, blockedApps) = remember(
+        uiState.installedApps,
+        uiState.quickBlock,
+        uiState.profiles,
+        uiState.globalAllowlist,
+        uiState.emergencyPass,
+        uiState.nowMillis
+    ) {
+        val usable = mutableListOf<InstalledAppInfo>()
+        val blocked = mutableListOf<InstalledAppInfo>()
+        for (app in uiState.installedApps) {
+            if (uiState.isPackageCurrentlyBlocked(app.packageName)) {
+                blocked.add(app)
+            } else {
+                usable.add(app)
+            }
+        }
+        usable to blocked
+    }
+    val blockedAppsCount = blockedApps.size
+
+    val suggestedFolders = remember(uiState.installedApps, uiState.homeFolders) {
+        SmartAppCategorizer.suggestFolders(
+            apps = uiState.installedApps,
+            existingFolders = uiState.homeFolders
+        )
+    }
+
+    val usableByPkg = remember(usableApps) {
+        usableApps.associateBy { it.packageName }
+    }
+
+    val folderizedPackages = remember(uiState.homeFolders) {
+        uiState.homeFolders.flatMap { it.packageList }.toSet()
+    }
+
+    val gridItems: List<FocusHomeGridItem> = remember(
+        uiState.homeFolders,
+        usableApps,
+        blockedApps,
+        usableByPkg,
+        installedByPkg,
+        folderizedPackages,
+        searchQuery
+    ) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isNotEmpty()) {
+            usableApps
+                .filter {
+                    it.appName.lowercase().contains(q) || it.packageName.lowercase().contains(q)
+                }
+                .map { FocusHomeGridItem.AppTile(it) }
+        } else {
+            val result = mutableListOf<FocusHomeGridItem>()
+            for (folder in uiState.homeFolders) {
+                val pkgs = folder.packageList
+                val usableInFolder = pkgs.mapNotNull { usableByPkg[it] }
+                val installedInFolderCount = pkgs.count { it in installedByPkg }
+                val blockedInFolder = (installedInFolderCount - usableInFolder.size).coerceAtLeast(0)
+                result.add(
+                    FocusHomeGridItem.FolderTile(
+                        folder = folder,
+                        usableApps = usableInFolder,
+                        blockedCountInFolder = blockedInFolder
+                    )
+                )
+            }
+            if (blockedApps.isNotEmpty()) {
+                result.add(FocusHomeGridItem.BlockedAppsFolderTile(blockedApps = blockedApps))
+            }
+            for (app in usableApps) {
+                if (app.packageName !in folderizedPackages) {
+                    result.add(FocusHomeGridItem.AppTile(app))
+                }
+            }
+            result
+        }
+    }
+
+    val launchApp: (InstalledAppInfo) -> Unit = { appInfo ->
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(appInfo.packageName)
+        if (launchIntent != null) {
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(launchIntent) }
+        }
+    }
+
+    val openedFolder = remember(openedFolderId, uiState.homeFolders) {
+        openedFolderId?.let { id -> uiState.homeFolders.firstOrNull { it.id == id } }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(themeStyle.gradientColors)),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 760.dp)
+        ) {
+            // Top Bar: Status Pill + New Folder + Home Theme Button
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    color = themeStyle.chipSurface,
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .minimumInteractiveComponentSize()
+                        .border(1.dp, themeStyle.cardBorder, RoundedCornerShape(999.dp))
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable(onClick = onOpenQuickBlockTab)
+                        .testTag("focus_home_status_pill")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(themeStyle.accent)
+                        )
+                        Text(
+                            text = when {
+                                uiState.isQuickBlockRunning ->
+                                    "집중 중 · ${FocusRuleEvaluator.formatDurationHms(uiState.quickBlockRemainingMillis)}"
+                                blockedAppsCount > 0 ->
+                                    "차단 숨김 ${blockedAppsCount}개"
+                                else ->
+                                    "포커스 홈 · ${homeTheme.displayName}"
+                            },
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontFamily = if (uiState.isQuickBlockRunning) JetBrainsMonoFamily else MaterialTheme.typography.labelLarge.fontFamily,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = themeStyle.primaryText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    IconButton(
+                        onClick = { showAutoFolderPreview = true },
+                        modifier = Modifier.testTag("focus_home_auto_folder_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = "스마트 자동 폴더 정리",
+                            tint = themeStyle.accent
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            pendingNewFolderName = ""
+                            pendingNewFolderColor = "#2558FF"
+                            isCreatingNewFolder = true
+                        },
+                        modifier = Modifier.testTag("focus_home_new_folder_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CreateNewFolder,
+                            contentDescription = "새 앱 폴더 만들기",
+                            tint = themeStyle.primaryText
+                        )
+                    }
+                    IconButton(
+                        onClick = onOpenHomeThemeSheet,
+                        modifier = Modifier.testTag("focus_home_theme_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Palette,
+                            contentDescription = "홈 테마 설정",
+                            tint = themeStyle.primaryText
+                        )
+                    }
+                }
+            }
+
+            // Summary strip: Usable count & Folder count
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "사용 가능한 앱 ${usableApps.size}개" +
+                        if (uiState.homeFolders.isNotEmpty()) " · 폴더 ${uiState.homeFolders.size}개" else "",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = themeStyle.secondaryText
+                )
+                if (blockedAppsCount > 0) {
+                    Row(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { isBlockedFolderOpen = true }
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                            .testTag("focus_home_blocked_summary_chip"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = null,
+                            tint = themeStyle.accent,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "차단 ${blockedAppsCount}개 폴더 보기",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = themeStyle.accent,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+
+            if (uiState.homeFolders.isEmpty() && suggestedFolders.isNotEmpty() && searchQuery.isBlank()) {
+                Surface(
+                    color = themeStyle.chipSurface,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .border(1.dp, themeStyle.cardBorder, RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { showAutoFolderPreview = true }
+                        .testTag("focus_home_auto_folder_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = themeStyle.accent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "스마트 자동 정리 · 추천 폴더 ${suggestedFolders.size}개로 한 번에 묶기",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = themeStyle.primaryText,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Main Android-style Folder + Usable App Grid
+            BoxWithConstraints(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                val columns = when {
+                    maxWidth >= 840.dp -> 7
+                    maxWidth >= 600.dp -> 6
+                    else -> 4
+                }
+
+                when {
+                    uiState.isLoadingApps -> {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(color = themeStyle.accent)
+                        }
+                    }
+
+                    gridItems.isEmpty() -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(32.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Shield,
+                                    contentDescription = null,
+                                    tint = themeStyle.secondaryText.copy(alpha = 0.65f),
+                                    modifier = Modifier.size(40.dp)
+                                )
+                                Text(
+                                    text = if (searchQuery.isNotBlank()) {
+                                        "검색 결과에 해당하는 사용 가능 앱이 없습니다"
+                                    } else {
+                                        "현재 사용 가능한 앱이 없습니다"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = themeStyle.primaryText,
+                                    textAlign = TextAlign.Center
+                                )
+                                Text(
+                                    text = "차단 중인 앱은 집중을 위해 홈에서 자동으로 숨겨집니다.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = themeStyle.secondaryText,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+
+                    else -> {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(columns),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("focus_home_grid"),
+                            contentPadding = PaddingValues(
+                                start = 14.dp,
+                                end = 14.dp,
+                                top = 4.dp,
+                                bottom = 14.dp
+                            ),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            items(gridItems, key = { it.stableKey }) { item ->
+                                when (item) {
+                                    is FocusHomeGridItem.FolderTile -> {
+                                        AndroidStyleFolderTile(
+                                            folder = item.folder,
+                                            usableApps = item.usableApps,
+                                            blockedCount = item.blockedCountInFolder,
+                                            themeStyle = themeStyle,
+                                            appsProvider = appsProvider,
+                                            onClick = { openedFolderId = item.folder.id }
+                                        )
+                                    }
+
+                                    is FocusHomeGridItem.BlockedAppsFolderTile -> {
+                                        BlockedAppsFolderTileView(
+                                            blockedApps = item.blockedApps,
+                                            themeStyle = themeStyle,
+                                            appsProvider = appsProvider,
+                                            onClick = { isBlockedFolderOpen = true }
+                                        )
+                                    }
+
+                                    is FocusHomeGridItem.AppTile -> {
+                                        FocusHomeAppTile(
+                                            appInfo = item.app,
+                                            themeStyle = themeStyle,
+                                            appsProvider = appsProvider,
+                                            onClick = { launchApp(item.app) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Bottom Floating Search Bar
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(themeStyle.searchBarSurface)
+                        .border(1.dp, themeStyle.cardBorder, RoundedCornerShape(999.dp))
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = themeStyle.secondaryText,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (searchQuery.isEmpty()) {
+                            Text(
+                                text = "사용 가능한 앱 검색…",
+                                color = themeStyle.secondaryText,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                        BasicTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            singleLine = true,
+                            textStyle = TextStyle(
+                                color = themeStyle.primaryText,
+                                fontSize = 15.sp
+                            ),
+                            cursorBrush = SolidColor(themeStyle.accent),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onFocusChanged { isSearchFocused = it.isFocused }
+                                .testTag("focus_home_search_input")
+                        )
+                    }
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(
+                            onClick = { searchQuery = "" },
+                            modifier = Modifier.testTag("focus_home_search_clear")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "검색어 지우기",
+                                tint = themeStyle.secondaryText,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Expanded Android-style Floating Folder Overlay
+    if (openedFolder != null) {
+        val usableInFolder = remember(openedFolder, usableByPkg) {
+            openedFolder.packageList.mapNotNull { usableByPkg[it] }
+        }
+        val blockedInFolder = remember(openedFolder, installedByPkg, usableInFolder) {
+            (openedFolder.packageList.count { it in installedByPkg } - usableInFolder.size).coerceAtLeast(0)
+        }
+        ExpandedFolderDialog(
+            folder = openedFolder,
+            usableApps = usableInFolder,
+            blockedCount = blockedInFolder,
+            themeStyle = themeStyle,
+            appsProvider = appsProvider,
+            onLaunchApp = { appInfo ->
+                openedFolderId = null
+                launchApp(appInfo)
+            },
+            onEditApps = {
+                pickingAppsForFolder = openedFolder
+            },
+            onRenameFolder = {
+                editingFolderMeta = openedFolder
+            },
+            onDeleteFolder = {
+                openedFolderId = null
+                onDeleteFolder(openedFolder)
+            },
+            onDismiss = { openedFolderId = null }
+        )
+    }
+
+    // Expanded Blocked Apps Collection Folder Overlay
+    if (isBlockedFolderOpen) {
+        ExpandedBlockedAppsFolderDialog(
+            blockedApps = blockedApps,
+            uiState = uiState,
+            themeStyle = themeStyle,
+            appsProvider = appsProvider,
+            onActivateEmergencyPass = onActivateEmergencyPass,
+            onOpenQuickBlockTab = onOpenQuickBlockTab,
+            onDismiss = { isBlockedFolderOpen = false }
+        )
+    }
+
+    // Smart Auto-Folder Preview Dialog
+    if (showAutoFolderPreview) {
+        AlertDialog(
+            onDismissRequest = { showAutoFolderPreview = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.AutoAwesome,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            title = { Text("홈 폴더 자동 분류 추천") },
+            text = {
+                if (suggestedFolders.isEmpty()) {
+                    Text(
+                        text = "현재 설치된 앱이 이미 폴더에 정리되어 있거나 새로 자동 분류할 앱이 없습니다.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "금융·업무·메신저·교통·유틸 카테고리로 아래 폴더를 자동 구성합니다.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        suggestedFolders.forEach { folder ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(parseFolderTint(folder.colorHex, MaterialTheme.colorScheme.primary))
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${folder.name} (${folder.apps.size}개)",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = folder.apps.take(4).joinToString(", ") { it.appName } +
+                                            if (folder.apps.size > 4) " 외 ${folder.apps.size - 4}개" else "",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                if (suggestedFolders.isNotEmpty()) {
+                    Button(
+                        onClick = {
+                            showAutoFolderPreview = false
+                            onAutoOrganizeFolders()
+                        },
+                        modifier = Modifier.testTag("focus_home_auto_folder_confirm")
+                    ) {
+                        Text("자동 정리 적용")
+                    }
+                } else {
+                    TextButton(onClick = { showAutoFolderPreview = false }) {
+                        Text("확인")
+                    }
+                }
+            },
+            dismissButton = {
+                if (suggestedFolders.isNotEmpty()) {
+                    TextButton(onClick = { showAutoFolderPreview = false }) {
+                        Text("취소")
+                    }
+                }
+            }
+        )
+    }
+
+    // Create New Folder Metadata Dialog
+    if (isCreatingNewFolder) {
+        FolderMetaDialog(
+            title = "새 앱 폴더 만들기",
+            initialName = pendingNewFolderName,
+            initialColorHex = pendingNewFolderColor,
+            confirmLabel = "앱 선택하기",
+            onDismiss = { isCreatingNewFolder = false },
+            onConfirm = { name, colorHex ->
+                pendingNewFolderName = name
+                pendingNewFolderColor = colorHex
+                isCreatingNewFolder = false
+                isPickingAppsForNewFolder = true
+            }
+        )
+    }
+
+    // Rename / Recolor Existing Folder Dialog
+    val folderToRename = editingFolderMeta
+    if (folderToRename != null) {
+        FolderMetaDialog(
+            title = "폴더 이름 · 색상 변경",
+            initialName = folderToRename.name,
+            initialColorHex = folderToRename.colorHex,
+            confirmLabel = "저장",
+            onDismiss = { editingFolderMeta = null },
+            onConfirm = { newName, newColorHex ->
+                onSaveFolder(folderToRename.copy(name = newName, colorHex = newColorHex))
+                editingFolderMeta = null
+            }
+        )
+    }
+
+    // App Picker for New Folder
+    if (isPickingAppsForNewFolder) {
+        AppPickerSheet(
+            installedApps = uiState.installedApps,
+            isLoadingApps = uiState.isLoadingApps,
+            initialSelection = emptySet(),
+            appsProvider = appsProvider,
+            mode = AppPickerMode.FOLDER_APPS,
+            onDismiss = { isPickingAppsForNewFolder = false },
+            onConfirm = { selectedPkgs ->
+                onSaveFolder(
+                    HomeFolderEntity(
+                        name = pendingNewFolderName,
+                        packageNamesCsv = selectedPkgs.sorted().joinToString(","),
+                        colorHex = pendingNewFolderColor
+                    )
+                )
+                isPickingAppsForNewFolder = false
+            }
+        )
+    }
+
+    // App Picker for Editing Existing Folder's Apps
+    val folderEditingApps = pickingAppsForFolder
+    if (folderEditingApps != null) {
+        AppPickerSheet(
+            installedApps = uiState.installedApps,
+            isLoadingApps = uiState.isLoadingApps,
+            initialSelection = folderEditingApps.packageSet,
+            appsProvider = appsProvider,
+            mode = AppPickerMode.FOLDER_APPS,
+            onDismiss = { pickingAppsForFolder = null },
+            onConfirm = { selectedPkgs ->
+                onSaveFolder(
+                    folderEditingApps.copy(
+                        packageNamesCsv = selectedPkgs.sorted().joinToString(",")
+                    )
+                )
+                pickingAppsForFolder = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun AndroidStyleFolderTile(
+    folder: HomeFolderEntity,
+    usableApps: List<InstalledAppInfo>,
+    blockedCount: Int,
+    themeStyle: FocusHomeThemeStyle,
+    appsProvider: InstalledAppsProvider,
+    onClick: () -> Unit
+) {
+    val folderTint = parseFolderTint(folder.colorHex, themeStyle.accent)
+    val previewApps = remember(usableApps) { usableApps.take(4) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp, horizontal = 2.dp)
+            .testTag("focus_home_folder_${folder.id}"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        // Android One UI / Pixel style 2x2 translucent folder container
+        Box(
+            modifier = Modifier
+                .size(58.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(folderTint.copy(alpha = if (themeStyle.isDark) 0.22f else 0.14f))
+                .background(themeStyle.folderSurface)
+                .border(
+                    width = 1.25.dp,
+                    color = folderTint.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(18.dp)
+                )
+                .padding(6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            if (previewApps.isEmpty()) {
+                Icon(
+                    imageVector = if (blockedCount > 0) Icons.Rounded.Lock else Icons.Rounded.FolderOpen,
+                    contentDescription = null,
+                    tint = folderTint,
+                    modifier = Modifier.size(24.dp)
+                )
+            } else {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        MiniFolderAppSlot(previewApps.getOrNull(0), appsProvider)
+                        MiniFolderAppSlot(previewApps.getOrNull(1), appsProvider)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        MiniFolderAppSlot(previewApps.getOrNull(2), appsProvider)
+                        MiniFolderAppSlot(previewApps.getOrNull(3), appsProvider)
+                    }
+                }
+            }
+        }
+
+        Text(
+            text = folder.name,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold
+            ),
+            color = themeStyle.primaryText,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+@Composable
+private fun MiniFolderAppSlot(
+    appInfo: InstalledAppInfo?,
+    appsProvider: InstalledAppsProvider
+) {
+    if (appInfo == null) {
+        Spacer(modifier = Modifier.size(20.dp))
+    } else {
+        AppIconView(
+            packageName = appInfo.packageName,
+            appName = appInfo.appName,
+            appsProvider = appsProvider,
+            size = 20.dp,
+            isBlocked = false
+        )
+    }
+}
+
+@Composable
+private fun FocusHomeAppTile(
+    appInfo: InstalledAppInfo,
+    themeStyle: FocusHomeThemeStyle,
+    appsProvider: InstalledAppsProvider,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp, horizontal = 2.dp)
+            .testTag("focus_home_app_${appInfo.packageName}"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        AppIconView(
+            packageName = appInfo.packageName,
+            appName = appInfo.appName,
+            appsProvider = appsProvider,
+            size = 54.dp,
+            isBlocked = false
+        )
+        Text(
+            text = appInfo.appName,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+            color = themeStyle.primaryText,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+@Composable
+private fun ExpandedFolderDialog(
+    folder: HomeFolderEntity,
+    usableApps: List<InstalledAppInfo>,
+    blockedCount: Int,
+    themeStyle: FocusHomeThemeStyle,
+    appsProvider: InstalledAppsProvider,
+    onLaunchApp: (InstalledAppInfo) -> Unit,
+    onEditApps: () -> Unit,
+    onRenameFolder: () -> Unit,
+    onDeleteFolder: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val folderTint = parseFolderTint(folder.colorHex, themeStyle.accent)
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = themeStyle.cardSurface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .widthIn(max = 420.dp)
+                .border(1.25.dp, folderTint.copy(alpha = 0.48f), RoundedCornerShape(28.dp))
+                .testTag("expanded_folder_dialog")
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = folder.name,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = themeStyle.primaryText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "사용 가능 ${usableApps.size}개" +
+                                if (blockedCount > 0) " · 차단 숨김 ${blockedCount}개" else "",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = themeStyle.secondaryText
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = onRenameFolder,
+                            modifier = Modifier.testTag("folder_rename_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = "폴더 이름 변경",
+                                tint = themeStyle.primaryText
+                            )
+                        }
+                        IconButton(
+                            onClick = onDeleteFolder,
+                            modifier = Modifier.testTag("folder_delete_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "폴더 해제",
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.testTag("folder_close_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "폴더 닫기",
+                                tint = themeStyle.secondaryText
+                            )
+                        }
+                    }
+                }
+
+                if (usableApps.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (blockedCount > 0) {
+                                "이 폴더의 앱 ${blockedCount}개가 현재 차단 중입니다"
+                            } else {
+                                "폴더에 담긴 앱이 없습니다.\n아래 '앱 추가·편집'을 눌러 앱을 담아보세요."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = themeStyle.secondaryText,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(3),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        items(usableApps, key = { it.packageName }) { appInfo ->
+                            FocusHomeAppTile(
+                                appInfo = appInfo,
+                                themeStyle = themeStyle,
+                                appsProvider = appsProvider,
+                                onClick = { onLaunchApp(appInfo) }
+                            )
+                        }
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = onEditApps,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("folder_edit_apps_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.size(6.dp))
+                    Text("앱 추가 · 편집")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FolderMetaDialog(
+    title: String,
+    initialName: String,
+    initialColorHex: String,
+    confirmLabel: String,
+    onDismiss: () -> Unit,
+    onConfirm: (name: String, colorHex: String) -> Unit
+) {
+    var name by remember(initialName) { mutableStateOf(initialName) }
+    var selectedHex by remember(initialColorHex) { mutableStateOf(initialColorHex) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.Apps,
+                contentDescription = null
+            )
+        },
+        title = { Text(title, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("폴더 이름") },
+                    placeholder = { Text("예: 업무, 금융, 메신저") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("folder_name_input")
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "폴더 색상",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        FOLDER_COLOR_SWATCHES.forEach { (hex, color) ->
+                            val selected = selectedHex.equals(hex, ignoreCase = true)
+                            Box(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(color)
+                                    .border(
+                                        width = if (selected) 2.5.dp else 1.dp,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.onSurface
+                                        } else {
+                                            Color.Transparent
+                                        },
+                                        shape = CircleShape
+                                    )
+                                    .clickable { selectedHex = hex },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "색상 선택됨",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(name.trim(), selectedHex) },
+                enabled = name.trim().isNotEmpty(),
+                modifier = Modifier.testTag("folder_meta_confirm_button")
+            ) {
+                Text(confirmLabel)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("취소")
+            }
+        }
+    )
+}

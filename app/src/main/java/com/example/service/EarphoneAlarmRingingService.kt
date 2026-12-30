@@ -5,10 +5,13 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Build
@@ -31,6 +34,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 data class ActiveRingingAlarmState(
@@ -47,8 +51,14 @@ data class ActiveRingingAlarmState(
 
 /**
  * Foreground mediaPlayback service that rings Earphone Alarms according to
- * real-time earphone connection & ringer mode rules, monitors live earphone unplugs
- * to prevent accidental speaker leaks, and triggers the full-screen lock-screen UI.
+ * real-time earphone connection, active phone/VoIP call state, AudioFocus, and ringer mode rules.
+ *
+ * Dynamically handles ALL live transitions while ringing:
+ * - Earphone unplugged mid-ring (earphone-only) -> immediate mute via ACTION_AUDIO_BECOMING_NOISY + AudioDeviceCallback
+ * - Earphone plugged in mid-ring (was muted) -> immediately starts playback exclusively on earphones (USAGE_MEDIA)
+ * - Earphone plugged/unplugged mid-ring (speaker allowed) -> seamlessly switches stream between USAGE_MEDIA & USAGE_ALARM
+ * - Active phone/VoIP call or AudioFocus loss -> immediately pauses sound & vibration, then resumes when call ends
+ * - Ringer mode changed mid-ring -> re-evaluates sound & vibration live
  */
 class EarphoneAlarmRingingService : Service() {
 
@@ -56,10 +66,46 @@ class EarphoneAlarmRingingService : Service() {
     private var mediaPlayer: MediaPlayer? = null
     private var vibrator: Vibrator? = null
     private var audioWatchJob: Job? = null
+    private var legacyCallWatchJob: Job? = null
     private var autoStopJob: Job? = null
     private var currentAlarm: EarphoneAlarmEntity? = null
     private var savedStreamType: Int? = null
     private var savedStreamVolume: Int? = null
+    private var currentUsingMediaStream: Boolean = false
+    private var isAudioFocusLost: Boolean = false
+    private var activeFocusRequest: AudioFocusRequest? = null
+    private var noisyReceiverRegistered: Boolean = false
+
+    private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        when (focusChange) {
+            AudioManager.AUDIOFOCUS_LOSS,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                isAudioFocusLost = true
+                applyLiveEnvironmentUpdate(AudioDeviceMonitor.snapshot(this))
+            }
+
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                isAudioFocusLost = false
+                applyLiveEnvironmentUpdate(AudioDeviceMonitor.snapshot(this))
+            }
+        }
+    }
+
+    /**
+     * Zero-latency hardware unplug protection: fires the instant wired/BT audio is about to route
+     * to the speaker, preventing even a split-second speaker leak on earphone-only alarms.
+     */
+    private val becomingNoisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != AudioManager.ACTION_AUDIO_BECOMING_NOISY) return
+            val alarm = currentAlarm ?: return
+            if (alarm.earphoneOnly && mediaPlayer != null) {
+                stopMediaPlayerOnly()
+            }
+            applyLiveEnvironmentUpdate(AudioDeviceMonitor.snapshot(this@EarphoneAlarmRingingService))
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -89,7 +135,6 @@ class EarphoneAlarmRingingService : Service() {
                     return START_NOT_STICKY
                 }
                 ensureNotificationChannel()
-                // Promote to foreground immediately within Android's 5s FGS budget
                 val bootstrapNotification = buildRingingNotification(
                     alarmId = alarmId,
                     title = "포커스블록 이어폰 알람",
@@ -113,8 +158,8 @@ class EarphoneAlarmRingingService : Service() {
             return
         }
         currentAlarm = alarm
+        isAudioFocusLost = false
 
-        // Schedule next repeating day or disable one-shot alarm
         if (!isSnooze) {
             if (alarm.repeatDays.isEmpty()) {
                 app.repository.setEarphoneAlarmEnabled(alarm.id, false)
@@ -123,11 +168,14 @@ class EarphoneAlarmRingingService : Service() {
             }
         }
 
+        registerBecomingNoisyReceiver()
+
         val audioEnv = AudioDeviceMonitor.snapshot(this)
         val decision = EarphoneAlarmDecisionEngine.evaluateAlarmOutput(
             alarm = alarm,
             isEarphoneConnected = audioEnv.isEarphoneConnected,
-            ringerMode = audioEnv.ringerMode
+            ringerMode = audioEnv.ringerMode,
+            isInCall = audioEnv.isInCall
         )
 
         val displayLabel = alarm.label.ifBlank { "이어폰 알람" }
@@ -166,7 +214,6 @@ class EarphoneAlarmRingingService : Service() {
         )
         startForegroundCompat(liveNotification)
 
-        // Launch full-screen lock-screen UI directly (backed up by Notification fullScreenIntent)
         runCatching {
             val activityIntent = Intent(this, AlarmRingingActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -176,28 +223,26 @@ class EarphoneAlarmRingingService : Service() {
             startActivity(activityIntent)
         }
 
-        // Real-time unplug safety monitor: if earphone is disconnected mid-ring on an earphone-only
-        // alarm, mute audio IMMEDIATELY so sound never leaks out of the phone speaker!
+        // Real-time bidirectional monitor: earphone plug/unplug, call start/end, ringer mode changes
         audioWatchJob?.cancel()
         audioWatchJob = serviceScope.launch {
             AudioDeviceMonitor.observeStatus(this@EarphoneAlarmRingingService).collect { liveEnv ->
-                val cur = currentAlarm ?: return@collect
-                val liveState = _activeAlarmStateFlow.value ?: return@collect
-                if (cur.earphoneOnly && !liveEnv.isEarphoneConnected && liveState.isSoundPlaying) {
-                    stopMediaPlayerOnly()
-                    val updatedBadge = "이어폰 분리 감지 · 스피커 누출 방지됨"
-                    _activeAlarmStateFlow.value = liveState.copy(
-                        isSoundPlaying = false,
-                        statusBadgeText = updatedBadge
-                    )
-                    val updatedNotif = buildRingingNotification(
-                        alarmId = cur.id,
-                        title = "${liveState.label} · ${EarphoneAlarmDecisionEngine.formatFullKoreanTime(cur.hour, cur.minute)}",
-                        body = updatedBadge,
-                        snoozeMinutes = cur.snoozeMinutes
-                    )
-                    getSystemService(NotificationManager::class.java)
-                        ?.notify(NOTIFICATION_ID, updatedNotif)
+                applyLiveEnvironmentUpdate(liveEnv)
+            }
+        }
+
+        // Fallback call-state check only on Android 7-11 (API 31+ uses event-driven OnModeChangedListener)
+        legacyCallWatchJob?.cancel()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            legacyCallWatchJob = serviceScope.launch {
+                var lastInCall = audioEnv.isInCall
+                while (isActive) {
+                    delay(1000L)
+                    val snap = AudioDeviceMonitor.snapshot(this@EarphoneAlarmRingingService)
+                    if (snap.isInCall != lastInCall) {
+                        lastInCall = snap.isInCall
+                        applyLiveEnvironmentUpdate(snap)
+                    }
                 }
             }
         }
@@ -207,6 +252,78 @@ class EarphoneAlarmRingingService : Service() {
         autoStopJob = serviceScope.launch {
             delay(5 * 60_000L)
             stopRingingAndSelf()
+        }
+    }
+
+    private fun applyLiveEnvironmentUpdate(liveEnv: AudioEnvironmentStatus) {
+        val alarm = currentAlarm ?: return
+        val liveState = _activeAlarmStateFlow.value ?: return
+
+        val transition = EarphoneAlarmDecisionEngine.computeLiveRingingTransition(
+            alarm = alarm,
+            isEarphoneConnected = liveEnv.isEarphoneConnected,
+            ringerMode = liveEnv.ringerMode,
+            isInCall = liveEnv.isInCall,
+            isAudioFocusLost = isAudioFocusLost,
+            wasSoundPlaying = liveState.isSoundPlaying,
+            wasUsingMediaStream = currentUsingMediaStream,
+            wasVibrating = liveState.isVibrating
+        )
+
+        var isSoundNowPlaying = liveState.isSoundPlaying
+        when (transition.soundAction) {
+            LiveSoundTransitionAction.KEEP -> Unit
+            LiveSoundTransitionAction.STOP_SOUND -> {
+                stopMediaPlayerOnly()
+                isSoundNowPlaying = false
+            }
+
+            LiveSoundTransitionAction.START_OR_SWITCH_TO_EARPHONE_MEDIA -> {
+                stopMediaPlayerOnly()
+                isSoundNowPlaying = startAlarmSound(
+                    alarm = alarm,
+                    useEarphoneOnlyMediaStream = true
+                )
+            }
+
+            LiveSoundTransitionAction.START_OR_SWITCH_TO_SPEAKER_ALARM -> {
+                stopMediaPlayerOnly()
+                isSoundNowPlaying = startAlarmSound(
+                    alarm = alarm,
+                    useEarphoneOnlyMediaStream = false
+                )
+            }
+        }
+
+        var isVibratingNow = liveState.isVibrating
+        when (transition.vibrationAction) {
+            LiveVibrationTransitionAction.KEEP -> Unit
+            LiveVibrationTransitionAction.START_VIBRATION -> {
+                startAlarmVibration(alarm)
+                isVibratingNow = true
+            }
+
+            LiveVibrationTransitionAction.STOP_VIBRATION -> {
+                stopVibrationOnly()
+                isVibratingNow = false
+            }
+        }
+
+        val updatedState = liveState.copy(
+            isSoundPlaying = isSoundNowPlaying,
+            isVibrating = isVibratingNow,
+            statusBadgeText = transition.statusBadgeText
+        )
+        if (updatedState != liveState) {
+            _activeAlarmStateFlow.value = updatedState
+            val updatedNotif = buildRingingNotification(
+                alarmId = alarm.id,
+                title = "${liveState.label} · ${EarphoneAlarmDecisionEngine.formatFullKoreanTime(alarm.hour, alarm.minute)}",
+                body = updatedState.statusBadgeText,
+                snoozeMinutes = alarm.snoozeMinutes
+            )
+            getSystemService(NotificationManager::class.java)
+                ?.notify(NOTIFICATION_ID, updatedNotif)
         }
     }
 
@@ -220,6 +337,19 @@ class EarphoneAlarmRingingService : Service() {
             AudioManager.STREAM_MUSIC
         } else {
             AudioManager.STREAM_ALARM
+        }
+        val usage = if (useEarphoneOnlyMediaStream) {
+            AudioAttributes.USAGE_MEDIA
+        } else {
+            AudioAttributes.USAGE_ALARM
+        }
+        val attrs = AudioAttributes.Builder()
+            .setUsage(usage)
+            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+            .build()
+
+        if (!requestAudioFocus(audioManager, streamType, attrs)) {
+            return false
         }
 
         // Ensure chosen audio stream matches user-configured volumePercent, and restore after dismiss
@@ -237,17 +367,7 @@ class EarphoneAlarmRingingService : Service() {
 
         return runCatching {
             val player = MediaPlayer()
-            val usage = if (useEarphoneOnlyMediaStream) {
-                AudioAttributes.USAGE_MEDIA
-            } else {
-                AudioAttributes.USAGE_ALARM
-            }
-            player.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(usage)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build()
-            )
+            player.setAudioAttributes(attrs)
             player.setDataSource(this, uri)
             player.isLooping = true
             val volScalar = (alarm.clampedVolumePercent / 100f).coerceIn(0.05f, 1.0f)
@@ -255,26 +375,16 @@ class EarphoneAlarmRingingService : Service() {
             player.prepare()
             player.start()
             mediaPlayer = player
+            currentUsingMediaStream = useEarphoneOnlyMediaStream
             true
         }.onFailure { err ->
             Log.e(TAG, "Failed to play custom alarm URI; falling back to default alarm tone", err)
-            // Fallback to default system alarm tone if SAF URI became unavailable
             if (alarm.soundUri.isNotBlank()) {
                 val fallbackUri = EarphoneAlarmPreviewPlayer.resolveEffectiveAlarmUri("")
                 if (fallbackUri != null) {
                     runCatching {
                         val fallbackPlayer = MediaPlayer()
-                        val usage = if (useEarphoneOnlyMediaStream) {
-                            AudioAttributes.USAGE_MEDIA
-                        } else {
-                            AudioAttributes.USAGE_ALARM
-                        }
-                        fallbackPlayer.setAudioAttributes(
-                            AudioAttributes.Builder()
-                                .setUsage(usage)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                                .build()
-                        )
+                        fallbackPlayer.setAudioAttributes(attrs)
                         fallbackPlayer.setDataSource(this, fallbackUri)
                         fallbackPlayer.isLooping = true
                         val volScalar = (alarm.clampedVolumePercent / 100f).coerceIn(0.05f, 1.0f)
@@ -282,11 +392,71 @@ class EarphoneAlarmRingingService : Service() {
                         fallbackPlayer.prepare()
                         fallbackPlayer.start()
                         mediaPlayer = fallbackPlayer
+                        currentUsingMediaStream = useEarphoneOnlyMediaStream
                         return true
                     }
                 }
             }
         }.getOrDefault(false)
+    }
+
+    private fun requestAudioFocus(
+        audioManager: AudioManager?,
+        streamType: Int,
+        attributes: AudioAttributes
+    ): Boolean {
+        if (audioManager == null) return true
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                activeFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                    .setAudioAttributes(attributes)
+                    .setOnAudioFocusChangeListener(audioFocusChangeListener)
+                    .build()
+                activeFocusRequest = req
+                audioManager.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.requestAudioFocus(
+                    audioFocusChangeListener,
+                    streamType,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+                ) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            }
+        }.getOrDefault(true)
+    }
+
+    private fun abandonAudioFocus() {
+        val audioManager = getSystemService(AudioManager::class.java) ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                activeFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+                activeFocusRequest = null
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.abandonAudioFocus(audioFocusChangeListener)
+            }
+        }
+    }
+
+    private fun registerBecomingNoisyReceiver() {
+        if (noisyReceiverRegistered) return
+        val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(becomingNoisyReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("DEPRECATION")
+                registerReceiver(becomingNoisyReceiver, filter)
+            }
+            noisyReceiverRegistered = true
+        }
+    }
+
+    private fun unregisterBecomingNoisyReceiver() {
+        if (!noisyReceiverRegistered) return
+        runCatching { unregisterReceiver(becomingNoisyReceiver) }
+        noisyReceiverRegistered = false
     }
 
     private fun startAlarmVibration(alarm: EarphoneAlarmEntity) {
@@ -311,6 +481,11 @@ class EarphoneAlarmRingingService : Service() {
         }
     }
 
+    private fun stopVibrationOnly() {
+        runCatching { vibrator?.cancel() }
+        vibrator = null
+    }
+
     private fun stopMediaPlayerOnly() {
         runCatching {
             mediaPlayer?.stop()
@@ -322,8 +497,8 @@ class EarphoneAlarmRingingService : Service() {
 
     private fun stopPlaybackOnly() {
         stopMediaPlayerOnly()
-        runCatching { vibrator?.cancel() }
-        vibrator = null
+        stopVibrationOnly()
+        abandonAudioFocus()
     }
 
     private fun restoreStreamVolume() {
@@ -340,10 +515,13 @@ class EarphoneAlarmRingingService : Service() {
 
     private fun stopRingingAndSelf() {
         audioWatchJob?.cancel()
+        legacyCallWatchJob?.cancel()
         autoStopJob?.cancel()
+        unregisterBecomingNoisyReceiver()
         stopPlaybackOnly()
         _activeAlarmStateFlow.value = null
         currentAlarm = null
+        isAudioFocusLost = false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } else {
@@ -439,6 +617,7 @@ class EarphoneAlarmRingingService : Service() {
     }
 
     override fun onDestroy() {
+        unregisterBecomingNoisyReceiver()
         stopPlaybackOnly()
         _activeAlarmStateFlow.value = null
         serviceScope.cancel()

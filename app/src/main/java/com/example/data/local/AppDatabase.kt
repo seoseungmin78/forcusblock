@@ -16,9 +16,14 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         BlockEventEntity::class,
         BlockedWebsiteEntity::class,
         WebsiteGuardConfigEntity::class,
-        EarphoneAlarmEntity::class
+        EarphoneAlarmEntity::class,
+        AppPreferencesEntity::class,
+        HomeFolderEntity::class,
+        PomodoroStateEntity::class,
+        ContextTriggerConfigEntity::class,
+        EmergencyPassEntity::class
     ],
-    version = 4,
+    version = 6,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -104,6 +109,80 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS app_preferences (
+                        id INTEGER NOT NULL PRIMARY KEY,
+                        themeMode TEXT NOT NULL DEFAULT 'SYSTEM',
+                        colorTheme TEXT NOT NULL DEFAULT 'COBALT',
+                        focusHomeTheme TEXT NOT NULL DEFAULT 'MIDNIGHT',
+                        showBlockedInHome INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS home_folders (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        name TEXT NOT NULL,
+                        packageNamesCsv TEXT NOT NULL DEFAULT '',
+                        colorHex TEXT NOT NULL DEFAULT '#2558FF',
+                        sortOrder INTEGER NOT NULL DEFAULT 0,
+                        createdAt INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS pomodoro_state (
+                        id INTEGER NOT NULL PRIMARY KEY,
+                        isActive INTEGER NOT NULL DEFAULT 0,
+                        phase TEXT NOT NULL DEFAULT 'FOCUS',
+                        phaseEndTimeMillis INTEGER NOT NULL DEFAULT 0,
+                        focusMinutes INTEGER NOT NULL DEFAULT 25,
+                        breakMinutes INTEGER NOT NULL DEFAULT 5,
+                        currentCycle INTEGER NOT NULL DEFAULT 1,
+                        totalCycles INTEGER NOT NULL DEFAULT 4
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS context_trigger_config (
+                        id INTEGER NOT NULL PRIMARY KEY,
+                        triggerOnChargingAtNight INTEGER NOT NULL DEFAULT 0,
+                        chargingNightStartHour INTEGER NOT NULL DEFAULT 22,
+                        chargingNightEndHour INTEGER NOT NULL DEFAULT 7,
+                        triggerOnEarphoneConnected INTEGER NOT NULL DEFAULT 0,
+                        triggerOnWifiConnected INTEGER NOT NULL DEFAULT 0,
+                        autoFocusDurationMinutes INTEGER NOT NULL DEFAULT 45,
+                        lastTriggeredAtMillis INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS emergency_pass_state (
+                        id INTEGER NOT NULL PRIMARY KEY,
+                        activePackageName TEXT NOT NULL DEFAULT '',
+                        activeAppName TEXT NOT NULL DEFAULT '',
+                        passEndTimeMillis INTEGER NOT NULL DEFAULT 0,
+                        cooldownEndTimeMillis INTEGER NOT NULL DEFAULT 0,
+                        durationMinutes INTEGER NOT NULL DEFAULT 2,
+                        cooldownMinutes INTEGER NOT NULL DEFAULT 60
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -111,7 +190,13 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "focus_block.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6
+                    )
                     .fallbackToDestructiveMigrationOnDowngrade(true)
                     .build()
                     .also { INSTANCE = it }

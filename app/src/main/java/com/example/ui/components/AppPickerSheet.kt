@@ -70,7 +70,8 @@ import com.example.data.repository.InstalledAppsProvider
 enum class AppPickerMode {
     BLOCKLIST,
     ALLOWLIST,
-    GLOBAL_EXCEPTIONS
+    GLOBAL_EXCEPTIONS,
+    FOLDER_APPS
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -100,7 +101,7 @@ fun AppPickerSheet(
     }
     val listState = rememberLazyListState()
 
-    val isAllowStyle = mode != AppPickerMode.BLOCKLIST
+    val isAllowStyle = mode == AppPickerMode.ALLOWLIST || mode == AppPickerMode.GLOBAL_EXCEPTIONS
     val accentColor = if (isAllowStyle) {
         MaterialTheme.colorScheme.secondary
     } else {
@@ -111,11 +112,13 @@ fun AppPickerSheet(
         AppPickerMode.BLOCKLIST -> R.string.app_picker_title
         AppPickerMode.ALLOWLIST -> R.string.app_picker_allowlist_title
         AppPickerMode.GLOBAL_EXCEPTIONS -> R.string.app_picker_global_title
+        AppPickerMode.FOLDER_APPS -> R.string.app_picker_folder_title
     }
     val subtitleRes = when (mode) {
         AppPickerMode.BLOCKLIST -> R.string.app_picker_blocklist_subtitle
         AppPickerMode.ALLOWLIST -> R.string.app_picker_allowlist_subtitle
         AppPickerMode.GLOBAL_EXCEPTIONS -> R.string.app_picker_global_subtitle
+        AppPickerMode.FOLDER_APPS -> R.string.app_picker_folder_subtitle
     }
 
     // Notice `selected` is deliberately NOT a sort key here — toggling keeps exact row positions!

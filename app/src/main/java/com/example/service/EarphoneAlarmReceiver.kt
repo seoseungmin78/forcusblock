@@ -36,6 +36,7 @@ class EarphoneAlarmReceiver : BroadcastReceiver() {
                 CoroutineScope(Dispatchers.IO).launch {
                     try {
                         val app = context.applicationContext as? FocusBlockApp ?: return@launch
+                        FocusSettingsBackupManager.verifyAndAutoRestoreIfNeeded(app, app.repository)
                         EarphoneAlarmScheduler.rescheduleAllEnabled(app, app.repository)
 
                         if (action == Intent.ACTION_BOOT_COMPLETED || action == Intent.ACTION_MY_PACKAGE_REPLACED) {

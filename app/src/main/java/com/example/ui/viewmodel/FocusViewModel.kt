@@ -7,12 +7,21 @@ import android.net.VpnService
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.FocusBlockApp
+import com.example.data.local.AppColorTheme
 import com.example.data.local.AppListMode
+import com.example.data.local.AppPreferencesEntity
+import com.example.data.local.AppThemeMode
 import com.example.data.local.BlockEventEntity
 import com.example.data.local.BlockProfileEntity
 import com.example.data.local.BlockedWebsiteEntity
+import com.example.data.local.ContextTriggerConfigEntity
 import com.example.data.local.EarphoneAlarmEntity
+import com.example.data.local.EmergencyPassEntity
+import com.example.data.local.FocusHomeTheme
 import com.example.data.local.GlobalAllowlistEntity
+import com.example.data.local.HomeFolderEntity
+import com.example.data.local.PomodoroPhase
+import com.example.data.local.PomodoroStateEntity
 import com.example.data.local.QuickBlockStateEntity
 import com.example.data.local.StrictModeEntity
 import com.example.data.local.WebsiteGuardConfigEntity
@@ -28,8 +37,12 @@ import com.example.service.EarphoneAlarmScheduler
 import com.example.service.FocusBlockAccessibilityService
 import com.example.service.FocusDnsVpnService
 import com.example.service.FocusGuardForegroundService
+import com.example.service.FocusQuickTileService
 import com.example.service.FocusRuleEvaluator
+import com.example.service.PomodoroCycleEngine
+import com.example.service.PomodoroTransitionKind
 import com.example.service.RankedWebsiteItem
+import com.example.service.SmartAppCategorizer
 import com.example.service.WebsitePresetBundle
 import com.example.service.WebsiteRuleEvaluator
 import com.example.widget.FocusStatusWidgetProvider
@@ -63,6 +76,11 @@ data class FocusUiState(
     val blockedWebsites: List<BlockedWebsiteEntity> = emptyList(),
     val websiteGuardConfig: WebsiteGuardConfigEntity = WebsiteGuardConfigEntity(),
     val earphoneAlarms: List<EarphoneAlarmEntity> = emptyList(),
+    val appPreferences: AppPreferencesEntity = AppPreferencesEntity(),
+    val homeFolders: List<HomeFolderEntity> = emptyList(),
+    val pomodoro: PomodoroStateEntity = PomodoroStateEntity(),
+    val contextTriggers: ContextTriggerConfigEntity = ContextTriggerConfigEntity(),
+    val emergencyPass: EmergencyPassEntity = EmergencyPassEntity(),
     val audioStatus: AudioEnvironmentStatus = AudioEnvironmentStatus(),
     val canScheduleExactAlarms: Boolean = true,
     val recentEvents: List<BlockEventEntity> = emptyList(),
@@ -88,6 +106,12 @@ data class FocusUiState(
             (quickBlockRemainingMillis.toFloat() / quickBlock.totalDurationMillis.toFloat()).coerceIn(0f, 1f)
         } else 0f
 
+    val isPomodoroRunning: Boolean
+        get() = pomodoro.isCurrentlyRunning(nowMillis)
+
+    val pomodoroRemainingMillis: Long
+        get() = if (isPomodoroRunning) (pomodoro.phaseEndTimeMillis - nowMillis).coerceAtLeast(0L) else 0L
+
     val isStrictModeLocked: Boolean
         get() = strictMode.isCurrentlyLocked(nowMillis)
 
@@ -112,10 +136,11 @@ data class FocusUiState(
 
     /**
      * Returns true when [pkg] is actively blocked right now by Quick Block or an active Schedule,
-     * enabling dimmed/locked Power-Saving-style icon indicators across FocusBlock.
+     * excluding global always-allowed apps and any currently active Emergency Pass exemption.
      */
     fun isPackageCurrentlyBlocked(pkg: String): Boolean {
         if (pkg in globalAllowlist.allowedPackages) return false
+        if (emergencyPass.isPassActiveFor(pkg, nowMillis)) return false
         if (isQuickBlockRunning && FocusRuleEvaluator.isPackageTargetedByQuickBlock(pkg, quickBlock)) {
             return true
         }
@@ -168,9 +193,10 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         repository.earphoneAlarms,
         AudioDeviceMonitor.observeStatus(app),
         canScheduleExactAlarms,
-        isLoadingApps
-    ) { alarms, audio, exactPerm, loadingApps ->
-        AlarmDataBundle(alarms, audio, exactPerm, loadingApps)
+        isLoadingApps,
+        repository.appPreferences
+    ) { alarms, audio, exactPerm, loadingApps, prefs ->
+        AlarmDataBundle(alarms, audio, exactPerm, loadingApps, prefs)
     }
 
     private val systemDataFlow = combine(
@@ -193,7 +219,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         DiagnosticBundle(loadingUsage, lastPkg, lastSource, lastErr, showDialog)
     }
 
-    val uiState: StateFlow<FocusUiState> = combine(
+    private val mergedBaseFlow = combine(
         coreDataFlow,
         webDataFlow,
         systemDataFlow,
@@ -212,6 +238,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
             blockedWebsites = web.blockedWebsites,
             websiteGuardConfig = web.websiteGuardConfig,
             earphoneAlarms = alarmBundle.alarms,
+            appPreferences = alarmBundle.appPreferences,
             audioStatus = alarmBundle.audioStatus,
             canScheduleExactAlarms = alarmBundle.canScheduleExactAlarms,
             recentEvents = core.recentEvents,
@@ -225,6 +252,21 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
             isHomeLauncherAliasEnabled = web.homeLauncherAliasEnabled,
             showPermissionDialog = diag.showPermissionDialog,
             snackbarMessage = sys.snackbarMessage
+        )
+    }
+
+    val uiState: StateFlow<FocusUiState> = combine(
+        mergedBaseFlow,
+        repository.homeFolders,
+        repository.pomodoroState,
+        repository.contextTriggerConfig,
+        repository.emergencyPassState
+    ) { base, folders, pomodoro, triggers, emergencyPass ->
+        base.copy(
+            homeFolders = folders,
+            pomodoro = pomodoro,
+            contextTriggers = triggers,
+            emergencyPass = emergencyPass
         )
     }.stateIn(
         scope = viewModelScope,
@@ -271,13 +313,79 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
             while (true) {
                 val now = System.currentTimeMillis()
                 nowTicker.value = now
-                if (repository.expireQuickBlockIfNeeded(now)) {
+                val quick = repository.getQuickBlockStateSnapshot()
+                val strict = repository.getStrictModeStateSnapshot()
+                val pomodoro = repository.getPomodoroStateSnapshot()
+                val emergencyPass = repository.getEmergencyPassStateSnapshot()
+
+                if (pomodoro.isActive) {
+                    val step = PomodoroCycleEngine.evaluateStep(pomodoro, now)
+                    if (step.transition != PomodoroTransitionKind.NONE) {
+                        repository.savePomodoroState(step.nextState)
+                        when (step.transition) {
+                            PomodoroTransitionKind.ENTERED_BREAK -> {
+                                repository.stopQuickBlock()
+                                notificationHelper.cancelQuickBlockNotification()
+                                syncGuardServiceState()
+                                FocusStatusWidgetProvider.requestUpdate(app)
+                                FocusQuickTileService.requestTileRefresh(app)
+                                snackbarMessage.value =
+                                    "집중 ${pomodoro.currentCycle}/${pomodoro.totalCycles}세트 완료! ${pomodoro.breakMinutes}분 휴식 시작"
+                            }
+
+                            PomodoroTransitionKind.ENTERED_NEXT_FOCUS -> {
+                                val durationMs = step.shouldStartQuickBlockForMillis
+                                    ?: (step.nextState.focusMinutes * 60_000L)
+                                repository.startQuickBlock(
+                                    durationMillis = durationMs,
+                                    packages = quick.selectedPackages,
+                                    listMode = quick.parsedListMode
+                                )
+                                val status = usageStatsProvider.checkPermissionStatus()
+                                if (status.usageAccessGranted) {
+                                    FocusGuardForegroundService.start(app)
+                                }
+                                val endStr = SimpleDateFormat("HH:mm", Locale.KOREA)
+                                    .format(Date(now + durationMs))
+                                notificationHelper.showQuickBlockActive(
+                                    quick.selectedPackages.size,
+                                    quick.parsedListMode,
+                                    "$endStr (뽀모도로 ${step.nextState.currentCycle}/${step.nextState.totalCycles}세트)"
+                                )
+                                FocusStatusWidgetProvider.requestUpdate(app)
+                                FocusQuickTileService.requestTileRefresh(app)
+                                snackbarMessage.value =
+                                    "휴식 종료! ${step.nextState.currentCycle}/${step.nextState.totalCycles}세트 집중을 시작합니다."
+                            }
+
+                            PomodoroTransitionKind.COMPLETED_ALL_CYCLES -> {
+                                repository.stopQuickBlock()
+                                notificationHelper.cancelQuickBlockNotification()
+                                syncGuardServiceState()
+                                FocusStatusWidgetProvider.requestUpdate(app)
+                                FocusQuickTileService.requestTileRefresh(app)
+                                snackbarMessage.value =
+                                    "뽀모도로 ${pomodoro.totalCycles}세트를 모두 완료했습니다!"
+                            }
+
+                            PomodoroTransitionKind.NONE -> Unit
+                        }
+                    }
+                } else if (repository.expireQuickBlockIfNeeded(now)) {
                     notificationHelper.cancelQuickBlockNotification()
                     syncGuardServiceState()
                     FocusStatusWidgetProvider.requestUpdate(app)
+                    FocusQuickTileService.requestTileRefresh(app)
                 }
+
                 repository.expireStrictModeIfNeeded(now)
-                delay(1000L)
+                // Battery optimization: tick every 1s ONLY while a countdown timer is running;
+                // otherwise tick every 15s to avoid unnecessary Compose recompositions & CPU wakeups.
+                val hasCountdownRunning = quick.isCurrentlyRunning(now) ||
+                    strict.isCurrentlyLocked(now) ||
+                    pomodoro.isActive ||
+                    emergencyPass.isAnyPassActive(now)
+                delay(if (hasCountdownRunning) 1000L else 15_000L)
             }
         }
     }
@@ -420,6 +528,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
                 FocusGuardForegroundService.start(app)
             }
             FocusStatusWidgetProvider.requestUpdate(app)
+            FocusQuickTileService.requestTileRefresh(app)
             val endStr = SimpleDateFormat("HH:mm", Locale.KOREA)
                 .format(Date(System.currentTimeMillis() + durationMs))
             notificationHelper.showQuickBlockActive(packages.size, mode, endStr)
@@ -439,9 +548,13 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             repository.stopQuickBlock()
+            if (state.pomodoro.isActive) {
+                repository.savePomodoroState(state.pomodoro.copy(isActive = false, phaseEndTimeMillis = 0L))
+            }
             notificationHelper.cancelQuickBlockNotification()
             syncGuardServiceState()
             FocusStatusWidgetProvider.requestUpdate(app)
+            FocusQuickTileService.requestTileRefresh(app)
             snackbarMessage.value = "빠른 차단을 종료했습니다."
         }
     }
@@ -770,6 +883,201 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // ---- Theme & Focus Home Folder Actions ----
+
+    fun updateAppThemeMode(mode: AppThemeMode) {
+        viewModelScope.launch {
+            val current = repository.getAppPreferencesSnapshot()
+            repository.saveAppPreferences(current.copy(themeMode = mode.name))
+        }
+    }
+
+    fun updateAppColorTheme(colorTheme: AppColorTheme) {
+        viewModelScope.launch {
+            val current = repository.getAppPreferencesSnapshot()
+            repository.saveAppPreferences(current.copy(colorTheme = colorTheme.name))
+        }
+    }
+
+    fun updateFocusHomeTheme(homeTheme: FocusHomeTheme) {
+        viewModelScope.launch {
+            val current = repository.getAppPreferencesSnapshot()
+            repository.saveAppPreferences(current.copy(focusHomeTheme = homeTheme.name))
+        }
+    }
+
+    fun saveHomeFolder(folder: HomeFolderEntity) {
+        val cleanName = folder.name.trim()
+        if (cleanName.isEmpty()) {
+            snackbarMessage.value = "폴더 이름을 입력해 주세요."
+            return
+        }
+        viewModelScope.launch {
+            val nextSort = if (folder.id == 0L) {
+                (uiState.value.homeFolders.maxOfOrNull { it.sortOrder } ?: -1) + 1
+            } else {
+                folder.sortOrder
+            }
+            repository.upsertHomeFolder(
+                folder.copy(
+                    name = cleanName,
+                    sortOrder = nextSort
+                )
+            )
+            snackbarMessage.value = "'$cleanName' 폴더를 저장했습니다."
+        }
+    }
+
+    fun deleteHomeFolder(folder: HomeFolderEntity) {
+        viewModelScope.launch {
+            repository.deleteHomeFolder(folder.id)
+            snackbarMessage.value = "'${folder.name}' 폴더를 해제했습니다."
+        }
+    }
+
+    fun autoOrganizeHomeFolders() {
+        val state = uiState.value
+        val suggestions = SmartAppCategorizer.suggestFolders(
+            apps = state.installedApps,
+            existingFolders = state.homeFolders
+        )
+        if (suggestions.isEmpty()) {
+            snackbarMessage.value = "새로 자동 분류할 미분류 앱이 없습니다."
+            return
+        }
+        viewModelScope.launch {
+            val existingByName = repository.getAllHomeFolders().associateBy { it.name }
+            var nextSort = (existingByName.values.maxOfOrNull { it.sortOrder } ?: -1) + 1
+            var createdOrMerged = 0
+            for (suggestion in suggestions) {
+                val newPkgs = suggestion.apps.map { it.packageName }
+                val existing = existingByName[suggestion.name]
+                if (existing != null) {
+                    val merged = (existing.packageList + newPkgs).distinct()
+                    repository.upsertHomeFolder(
+                        existing.copy(packageNamesCsv = merged.joinToString(","))
+                    )
+                } else {
+                    repository.upsertHomeFolder(
+                        HomeFolderEntity(
+                            name = suggestion.name,
+                            packageNamesCsv = newPkgs.joinToString(","),
+                            colorHex = suggestion.colorHex,
+                            sortOrder = nextSort++
+                        )
+                    )
+                }
+                createdOrMerged++
+            }
+            snackbarMessage.value = "스마트 폴더 ${createdOrMerged}개로 자동 정리했습니다."
+        }
+    }
+
+    // ---- Pomodoro Focus/Break Cycle Actions ----
+
+    fun startPomodoro(focusMinutes: Int, breakMinutes: Int, totalCycles: Int) {
+        val status = usageStatsProvider.checkPermissionStatus()
+        permissionStatus.value = status
+        if (!status.canBlockReliably) {
+            showPermissionDialog.value = true
+            snackbarMessage.value = "뽀모도로 차단을 시작하려면 먼저 필수 권한을 허용해 주세요."
+            return
+        }
+        val state = uiState.value
+        val mode = state.quickBlock.parsedListMode
+        val packages = state.quickBlock.selectedPackages
+        if (mode == AppListMode.BLOCKLIST && packages.isEmpty()) {
+            snackbarMessage.value = "먼저 차단할 앱을 1개 이상 선택해 주세요."
+            return
+        }
+
+        val now = System.currentTimeMillis()
+        val startedPomodoro = PomodoroCycleEngine.createStartedState(
+            focusMinutes = focusMinutes,
+            breakMinutes = breakMinutes,
+            totalCycles = totalCycles,
+            nowMillis = now
+        )
+        val focusMs = startedPomodoro.focusMinutes * 60_000L
+        viewModelScope.launch {
+            repository.savePomodoroState(startedPomodoro)
+            repository.startQuickBlock(focusMs, packages, mode)
+            if (status.usageAccessGranted) {
+                FocusGuardForegroundService.start(app)
+            }
+            FocusStatusWidgetProvider.requestUpdate(app)
+            FocusQuickTileService.requestTileRefresh(app)
+            val endStr = SimpleDateFormat("HH:mm", Locale.KOREA).format(Date(now + focusMs))
+            notificationHelper.showQuickBlockActive(
+                packages.size,
+                mode,
+                "$endStr (뽀모도로 1/${startedPomodoro.totalCycles}세트)"
+            )
+            snackbarMessage.value =
+                "뽀모도로 시작! ${startedPomodoro.focusMinutes}분 집중 · ${startedPomodoro.breakMinutes}분 휴식 × ${startedPomodoro.totalCycles}세트"
+        }
+    }
+
+    fun stopPomodoro() {
+        val state = uiState.value
+        if (state.isStrictModeLocked && state.strictMode.lockQuickBlock) {
+            snackbarMessage.value = "엄격 모드 잠금 중에는 뽀모도로 집중을 중도 종료할 수 없어요."
+            return
+        }
+        viewModelScope.launch {
+            repository.savePomodoroState(state.pomodoro.copy(isActive = false, phaseEndTimeMillis = 0L))
+            repository.stopQuickBlock()
+            notificationHelper.cancelQuickBlockNotification()
+            syncGuardServiceState()
+            FocusStatusWidgetProvider.requestUpdate(app)
+            FocusQuickTileService.requestTileRefresh(app)
+            snackbarMessage.value = "뽀모도로 루틴을 종료했습니다."
+        }
+    }
+
+    // ---- Context-Aware Auto-Focus Trigger Actions ----
+
+    fun updateContextTriggerConfig(config: ContextTriggerConfigEntity) {
+        viewModelScope.launch {
+            repository.saveContextTriggerConfig(config)
+        }
+    }
+
+    // ---- Emergency Temporary Unlock Pass (with Cooldown) ----
+
+    fun activateEmergencyPass(packageName: String, appName: String, durationMinutes: Int) {
+        val now = System.currentTimeMillis()
+        val current = uiState.value.emergencyPass
+        if (current.isInCooldown(now)) {
+            val left = FocusRuleEvaluator.formatKoreanDuration(current.remainingCooldownMillis(now))
+            snackbarMessage.value = "긴급 해제권 쿨다운 중입니다. (${left} 후 재사용 가능)"
+            return
+        }
+        val cleanMin = durationMinutes.coerceIn(1, 3)
+        val cooldownMin = current.cooldownMinutes.coerceAtLeast(30)
+        val passEnd = now + cleanMin * 60_000L
+        val cooldownEnd = passEnd + cooldownMin * 60_000L
+        viewModelScope.launch {
+            repository.saveEmergencyPassState(
+                EmergencyPassEntity(
+                    id = 1,
+                    activePackageName = packageName,
+                    activeAppName = appName,
+                    passEndTimeMillis = passEnd,
+                    cooldownEndTimeMillis = cooldownEnd,
+                    durationMinutes = cleanMin,
+                    cooldownMinutes = cooldownMin
+                )
+            )
+            FocusStatusWidgetProvider.requestUpdate(app)
+            snackbarMessage.value = "'$appName'을(를) ${cleanMin}분간 긴급 일시 해제했습니다. (${cooldownMin}분 쿨다운 적용)"
+        }
+    }
+
+    fun showSnackbarMessage(message: String) {
+        snackbarMessage.value = message
+    }
+
     private fun buildWeeklyCounts(
         events: List<BlockEventEntity>,
         nowMillis: Long
@@ -802,6 +1110,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         }
         return result
     }
+
     companion object {
         const val HOME_LAUNCHER_ALIAS_CLASS = "com.example.FocusHomeLauncherAlias"
     }
@@ -827,7 +1136,8 @@ private data class AlarmDataBundle(
     val alarms: List<EarphoneAlarmEntity>,
     val audioStatus: AudioEnvironmentStatus,
     val canScheduleExactAlarms: Boolean,
-    val isLoadingApps: Boolean
+    val isLoadingApps: Boolean,
+    val appPreferences: AppPreferencesEntity
 )
 
 private data class SystemDataBundle(

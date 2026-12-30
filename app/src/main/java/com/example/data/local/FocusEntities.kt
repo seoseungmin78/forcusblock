@@ -203,3 +203,152 @@ data class EarphoneAlarmEntity(
     val clampedVibrationIntensity: Int
         get() = vibrationIntensity.coerceIn(1, 4)
 }
+
+enum class AppThemeMode(val displayName: String) {
+    SYSTEM("시스템 설정"),
+    LIGHT("라이트 모드"),
+    DARK("다크 모드");
+
+    companion object {
+        fun fromStored(value: String): AppThemeMode =
+            entries.firstOrNull { it.name == value } ?: SYSTEM
+    }
+}
+
+enum class AppColorTheme(val displayName: String) {
+    COBALT("코발트 블루"),
+    EMERALD("민트 에메랄드"),
+    AMBER("앰버 골드"),
+    ROSE("로즈 크림슨"),
+    SLATE("모노 슬레이트");
+
+    companion object {
+        fun fromStored(value: String): AppColorTheme =
+            entries.firstOrNull { it.name == value } ?: COBALT
+    }
+}
+
+enum class FocusHomeTheme(val displayName: String, val subtitle: String) {
+    MIDNIGHT("미드나잇 옵시디언", "깊고 차분한 야간 집중 톤"),
+    CLEAN_LIGHT("클린 페이퍼", "밝고 산뜻한 미니멀 화이트"),
+    AURORA("오로라 코발트", "청량한 블루·민트 그라데이션"),
+    FOREST("딥 포레스트", "눈이 편안한 짙은 숲속 그린"),
+    WARM_SAND("웜 샌드", "따뜻하고 포근한 베이지 페이퍼"),
+    MONO_DARK("모노 리얼블랙", "방해 요소 없는 순수 흑백 미니멀");
+
+    companion object {
+        fun fromStored(value: String): FocusHomeTheme =
+            entries.firstOrNull { it.name == value } ?: MIDNIGHT
+    }
+}
+
+@Entity(tableName = "app_preferences")
+data class AppPreferencesEntity(
+    @PrimaryKey val id: Int = 1,
+    val themeMode: String = AppThemeMode.SYSTEM.name,
+    val colorTheme: String = AppColorTheme.COBALT.name,
+    val focusHomeTheme: String = FocusHomeTheme.MIDNIGHT.name,
+    val showBlockedInHome: Boolean = false
+) {
+    val parsedThemeMode: AppThemeMode
+        get() = AppThemeMode.fromStored(themeMode)
+
+    val parsedColorTheme: AppColorTheme
+        get() = AppColorTheme.fromStored(colorTheme)
+
+    val parsedFocusHomeTheme: FocusHomeTheme
+        get() = FocusHomeTheme.fromStored(focusHomeTheme)
+}
+
+@Entity(tableName = "home_folders")
+data class HomeFolderEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val packageNamesCsv: String = "",
+    val colorHex: String = "#2558FF",
+    val sortOrder: Int = 0,
+    val createdAt: Long = System.currentTimeMillis()
+) {
+    val packageList: List<String>
+        get() = packageNamesCsv
+            .split(",")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+
+    val packageSet: Set<String>
+        get() = packageList.toSet()
+}
+
+enum class PomodoroPhase(val displayName: String) {
+    FOCUS("집중 시간"),
+    BREAK("휴식 시간");
+
+    companion object {
+        fun fromStored(value: String): PomodoroPhase =
+            entries.firstOrNull { it.name == value } ?: FOCUS
+    }
+}
+
+@Entity(tableName = "pomodoro_state")
+data class PomodoroStateEntity(
+    @PrimaryKey val id: Int = 1,
+    val isActive: Boolean = false,
+    val phase: String = PomodoroPhase.FOCUS.name,
+    val phaseEndTimeMillis: Long = 0L,
+    val focusMinutes: Int = 25,
+    val breakMinutes: Int = 5,
+    val currentCycle: Int = 1,
+    val totalCycles: Int = 4
+) {
+    val parsedPhase: PomodoroPhase
+        get() = PomodoroPhase.fromStored(phase)
+
+    fun isCurrentlyRunning(nowMillis: Long = System.currentTimeMillis()): Boolean =
+        isActive && phaseEndTimeMillis > nowMillis
+}
+
+@Entity(tableName = "context_trigger_config")
+data class ContextTriggerConfigEntity(
+    @PrimaryKey val id: Int = 1,
+    val triggerOnChargingAtNight: Boolean = false,
+    val chargingNightStartHour: Int = 22,
+    val chargingNightEndHour: Int = 7,
+    val triggerOnEarphoneConnected: Boolean = false,
+    val triggerOnWifiConnected: Boolean = false,
+    val autoFocusDurationMinutes: Int = 45,
+    val lastTriggeredAtMillis: Long = 0L
+) {
+    val hasAnyTriggerEnabled: Boolean
+        get() = triggerOnChargingAtNight || triggerOnEarphoneConnected || triggerOnWifiConnected
+}
+
+@Entity(tableName = "emergency_pass_state")
+data class EmergencyPassEntity(
+    @PrimaryKey val id: Int = 1,
+    val activePackageName: String = "",
+    val activeAppName: String = "",
+    val passEndTimeMillis: Long = 0L,
+    val cooldownEndTimeMillis: Long = 0L,
+    val durationMinutes: Int = 2,
+    val cooldownMinutes: Int = 60
+) {
+    fun isPassActiveFor(packageName: String, nowMillis: Long = System.currentTimeMillis()): Boolean =
+        activePackageName.isNotBlank() &&
+            activePackageName == packageName &&
+            passEndTimeMillis > nowMillis
+
+    fun isAnyPassActive(nowMillis: Long = System.currentTimeMillis()): Boolean =
+        activePackageName.isNotBlank() && passEndTimeMillis > nowMillis
+
+    fun isInCooldown(nowMillis: Long = System.currentTimeMillis()): Boolean =
+        !isAnyPassActive(nowMillis) && cooldownEndTimeMillis > nowMillis
+
+    fun remainingPassMillis(nowMillis: Long = System.currentTimeMillis()): Long =
+        if (isAnyPassActive(nowMillis)) (passEndTimeMillis - nowMillis).coerceAtLeast(0L) else 0L
+
+    fun remainingCooldownMillis(nowMillis: Long = System.currentTimeMillis()): Long =
+        if (isInCooldown(nowMillis)) (cooldownEndTimeMillis - nowMillis).coerceAtLeast(0L) else 0L
+}
+
+

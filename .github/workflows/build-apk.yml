@@ -4,6 +4,10 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: read
+  actions: read
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -28,16 +32,19 @@ jobs:
         with:
           path: debug.keystore
           key: focusblock-debug-keystore-v1
+          restore-keys: |
+            focusblock-debug-keystore-
 
-      - name: Prepare persistent debug keystore
+      - name: Prepare persistent debug keystore (cross-branch update compatible)
         id: prepare-keystore
         env:
           SECRET_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           SIGNING_SOURCE=""
 
-          # 1. Highest priority: permanent GitHub Secret (works forever across all runs)
+          # 1. Highest priority: permanent GitHub Secret (works forever across all branches & runs)
           if [ -n "${SECRET_KEYSTORE_B64:-}" ]; then
             printf '%s' "$SECRET_KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > debug.keystore
             keytool -list -keystore debug.keystore -storepass android >/dev/null
@@ -48,13 +55,31 @@ jobs:
             tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
             keytool -list -keystore debug.keystore -storepass android >/dev/null
             SIGNING_SOURCE="repo-file"
+          fi
 
-          # 3. Third priority: cached keystore from previous GitHub Actions builds
-          elif [ -s debug.keystore ] && keytool -list -keystore debug.keystore -storepass android >/dev/null 2>&1; then
+          # 3. Third priority: cross-branch 90-day repository artifact (survives new branches where actions/cache misses!)
+          if [ -z "$SIGNING_SOURCE" ]; then
+            ARTIFACT_ID=$(gh api "/repos/${GITHUB_REPOSITORY}/actions/artifacts?name=focusblock-signing-keystore&per_page=30" \
+              --jq '[.artifacts[] | select(.expired == false)] | sort_by(.created_at) | last | .id // empty' 2>/dev/null || true)
+            if [ -n "${ARTIFACT_ID:-}" ]; then
+              rm -rf /tmp/keystore-artifact /tmp/keystore-artifact.zip
+              if gh api "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}/zip" > /tmp/keystore-artifact.zip 2>/dev/null; then
+                unzip -o -q /tmp/keystore-artifact.zip -d /tmp/keystore-artifact || true
+                if [ -s /tmp/keystore-artifact/debug.keystore ] && keytool -list -keystore /tmp/keystore-artifact/debug.keystore -storepass android >/dev/null 2>&1; then
+                  cp /tmp/keystore-artifact/debug.keystore debug.keystore
+                  SIGNING_SOURCE="repo-artifact"
+                fi
+              fi
+            fi
+          fi
+
+          # 4. Fourth priority: actions/cache fallback
+          if [ -z "$SIGNING_SOURCE" ] && [ -s debug.keystore ] && keytool -list -keystore debug.keystore -storepass android >/dev/null 2>&1; then
             SIGNING_SOURCE="actions-cache"
+          fi
 
-          # 4. First-time fallback: generate once (then preserved via actions/cache for future updates)
-          else
+          # 5. First-time ever fallback: generate once (then persisted via 90-day cross-branch artifact + cache)
+          if [ -z "$SIGNING_SOURCE" ]; then
             rm -f debug.keystore
             keytool -genkeypair -v -keystore debug.keystore \
               -storepass android -alias androiddebugkey -keypass android \
@@ -68,6 +93,14 @@ jobs:
           echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
           echo "Signing keystore source: ${SIGNING_SOURCE}"
           echo "Signing certificate SHA-256: ${SHA256}"
+
+      - name: Persist signing keystore across all branches (90-day rolling artifact)
+        uses: actions/upload-artifact@v4
+        with:
+          name: focusblock-signing-keystore
+          path: debug.keystore
+          retention-days: 90
+          if-no-files-found: error
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -94,7 +127,7 @@ jobs:
             echo "- **Certificate SHA-256**: \`${{ steps.prepare-keystore.outputs.sha256 }}\`"
             if [ "${{ steps.prepare-keystore.outputs.source }}" = "newly-generated" ]; then
               echo ""
-              echo "> **참고**: 최초 1회 새 서명 키가 생성되어 GitHub Actions 캐시에 저장되었습니다. 기존 앱 위에 업데이트 설치하려면 이 빌드부터 동일 서명이 유지됩니다. 7일 이상 빌드 공백에도 영구 유지하려면 리포지토리 Secrets에 \`DEBUG_KEYSTORE_BASE64\`를 등록하세요."
+              echo "> **안내**: 최초 1회 새 서명 키가 생성되어 90일 교차 브랜치 아티팩트(\`focusblock-signing-keystore\`)와 캐시에 저장되었습니다. 이 APK를 1회 설치한 뒤부터는 브랜치가 바뀌어도 동일 서명으로 업데이트 설치됩니다. 90일 이상 공백에도 영구 유지하려면 리포지토리 Secrets에 \`DEBUG_KEYSTORE_BASE64\`를 등록하세요."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 

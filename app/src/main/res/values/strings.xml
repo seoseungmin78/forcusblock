@@ -3,6 +3,7 @@
     <string name="accessibility_service_description">설정한 차단 일정, 일일 사용 제한, 빠른 차단 중에 방해되는 앱이 실행되면 즉시 감지하여 집중 보호 화면으로 전환합니다. 사용자의 입력 내용이나 화면 텍스트는 수집하지 않습니다.</string>
 
     <!-- Navigation -->
+    <string name="nav_focus_home">홈</string>
     <string name="nav_quick_block">빠른 차단</string>
     <string name="nav_schedules">일정·제한</string>
     <string name="nav_websites">웹 차단</string>
@@ -125,4 +126,7 @@
 
     <!-- Focus Home Launcher -->
     <string name="focus_home_launcher_label">포커스블록 홈</string>
+    <string name="app_picker_folder_title">폴더에 담을 앱 선택</string>
+    <string name="app_picker_folder_subtitle">선택한 앱 중 현재 사용 가능한 앱만 폴더에 표시됩니다</string>
+    <string name="qs_tile_label">포커스 집중</string>
 </resources>

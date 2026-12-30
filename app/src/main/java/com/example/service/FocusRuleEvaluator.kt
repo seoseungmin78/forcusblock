@@ -25,10 +25,14 @@ object FocusRuleEvaluator {
         enabledProfiles: List<BlockProfileEntity>,
         todayUsageMillisForPackage: Long,
         nowMillis: Long = System.currentTimeMillis(),
-        globalAllowedPackages: Set<String> = emptySet()
+        globalAllowedPackages: Set<String> = emptySet(),
+        emergencyPassExemptPackage: String? = null
     ): BlockDecision {
-        // 0. Highest-priority exemption: Global Always-Allowed apps are never blocked
+        // 0. Highest-priority exemption: Global Always-Allowed apps or active Emergency Pass
         if (packageName in globalAllowedPackages) {
+            return BlockDecision(isBlocked = false)
+        }
+        if (!emergencyPassExemptPackage.isNullOrBlank() && packageName == emergencyPassExemptPackage) {
             return BlockDecision(isBlocked = false)
         }
 

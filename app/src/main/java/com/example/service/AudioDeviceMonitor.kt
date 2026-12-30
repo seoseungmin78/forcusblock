@@ -18,12 +18,13 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 data class AudioEnvironmentStatus(
     val isEarphoneConnected: Boolean = false,
     val earphoneName: String? = null,
-    val ringerMode: RingerModeState = RingerModeState.NORMAL
+    val ringerMode: RingerModeState = RingerModeState.NORMAL,
+    val isInCall: Boolean = false
 )
 
 /**
  * Detects real-time wired (3.5mm / USB-C) and Bluetooth (A2DP / SCO / BLE Audio / Hearing Aid)
- * earphone connections and device ringer mode (Normal / Vibrate / Silent).
+ * earphone connections, device ringer mode (Normal / Vibrate / Silent), and active phone/VoIP call state.
  */
 object AudioDeviceMonitor {
 
@@ -43,11 +44,27 @@ object AudioDeviceMonitor {
         return AudioEnvironmentStatus(
             isEarphoneConnected = connectedDevice != null,
             earphoneName = deviceLabel,
-            ringerMode = ringerMode
+            ringerMode = ringerMode,
+            isInCall = isCallAudioMode(audioManager.mode)
         )
     }
 
     fun isEarphoneConnected(context: Context): Boolean = snapshot(context).isEarphoneConnected
+
+    internal fun isCallAudioMode(mode: Int): Boolean {
+        if (mode == AudioManager.MODE_IN_CALL ||
+            mode == AudioManager.MODE_IN_COMMUNICATION ||
+            mode == AudioManager.MODE_RINGTONE
+        ) {
+            return true
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            mode == AudioManager.MODE_CALL_SCREENING
+        ) {
+            return true
+        }
+        return false
+    }
 
     fun observeStatus(context: Context): Flow<AudioEnvironmentStatus> = callbackFlow {
         val appContext = context.applicationContext
@@ -83,9 +100,25 @@ object AudioDeviceMonitor {
             appContext.registerReceiver(ringerReceiver, filter)
         }
 
+        var modeChangedListener: AudioManager.OnModeChangedListener? = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val listener = AudioManager.OnModeChangedListener {
+                trySend(snapshot(appContext))
+            }
+            modeChangedListener = listener
+            runCatching {
+                audioManager.addOnModeChangedListener(appContext.mainExecutor, listener)
+            }
+        }
+
         awaitClose {
             runCatching { audioManager.unregisterAudioDeviceCallback(deviceCallback) }
             runCatching { appContext.unregisterReceiver(ringerReceiver) }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                modeChangedListener?.let { listener ->
+                    runCatching { audioManager.removeOnModeChangedListener(listener) }
+                }
+            }
         }
     }.distinctUntilChanged()
 

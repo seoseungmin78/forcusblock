@@ -23,9 +23,11 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -41,7 +43,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -61,17 +66,22 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.service.FocusQuickTileService
+import com.example.ui.components.AppThemeSheet
 import com.example.ui.components.PermissionSetupDialog
 import com.example.ui.screens.AlarmEditorScreen
 import com.example.ui.screens.EarphoneAlarmsScreen
+import com.example.ui.screens.FocusHomeScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.InsightsScreen
 import com.example.ui.screens.SchedulesScreen
 import com.example.ui.screens.StrictModeScreen
 import com.example.ui.screens.WebsitesScreen
 import com.example.ui.theme.FocusBlockTheme
+import com.example.ui.theme.resolveDarkTheme
 import com.example.ui.viewmodel.FocusViewModel
 
+const val ROUTE_FOCUS_HOME = "focus_home"
 const val ROUTE_HOME = "home"
 const val ROUTE_SCHEDULES = "schedules"
 const val ROUTE_WEBSITES = "websites"
@@ -93,8 +103,14 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            FocusBlockTheme {
-                FocusBlockAppShell()
+            val viewModel: FocusViewModel = viewModel()
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val prefs = uiState.appPreferences
+            FocusBlockTheme(
+                darkTheme = resolveDarkTheme(prefs.parsedThemeMode),
+                colorTheme = prefs.parsedColorTheme
+            ) {
+                FocusBlockAppShell(viewModel = viewModel)
             }
         }
     }
@@ -111,6 +127,8 @@ private fun FocusBlockAppShell(
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    var showThemeSheet by rememberSaveable { mutableStateOf(false) }
+    var themeSheetFocusHomeFirst by rememberSaveable { mutableStateOf(false) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -143,6 +161,13 @@ private fun FocusBlockAppShell(
 
     val destinations = remember {
         listOf(
+            FocusNavDestination(
+                route = ROUTE_FOCUS_HOME,
+                labelRes = R.string.nav_focus_home,
+                selectedIcon = Icons.Rounded.Home,
+                unselectedIcon = Icons.Outlined.Home,
+                testTag = "nav_focus_home"
+            ),
             FocusNavDestination(
                 route = ROUTE_HOME,
                 labelRes = R.string.nav_quick_block,
@@ -364,6 +389,17 @@ private fun FocusBlockAppShell(
         )
     }
 
+    if (showThemeSheet) {
+        AppThemeSheet(
+            preferences = uiState.appPreferences,
+            onSelectThemeMode = viewModel::updateAppThemeMode,
+            onSelectColorTheme = viewModel::updateAppColorTheme,
+            onSelectFocusHomeTheme = viewModel::updateFocusHomeTheme,
+            onDismiss = { showThemeSheet = false },
+            initialFocusOnHomeThemes = themeSheetFocusHomeFirst
+        )
+    }
+
     val showBottomChrome = currentRoute != ROUTE_ALARM_EDITOR
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -440,6 +476,21 @@ private fun FocusBlockAppShell(
                         navController = navController,
                         startDestination = ROUTE_HOME
                     ) {
+                        composable(ROUTE_FOCUS_HOME) {
+                            FocusHomeScreen(
+                                uiState = uiState,
+                                appsProvider = viewModel.appsProvider,
+                                onOpenHomeThemeSheet = {
+                                    themeSheetFocusHomeFirst = true
+                                    showThemeSheet = true
+                                },
+                                onOpenQuickBlockTab = { navigateTo(ROUTE_HOME) },
+                                onSaveFolder = viewModel::saveHomeFolder,
+                                onDeleteFolder = viewModel::deleteHomeFolder,
+                                onAutoOrganizeFolders = viewModel::autoOrganizeHomeFolders,
+                                onActivateEmergencyPass = viewModel::activateEmergencyPass
+                            )
+                        }
                         composable(ROUTE_HOME) {
                             HomeScreen(
                                 uiState = uiState,
@@ -468,7 +519,19 @@ private fun FocusBlockAppShell(
                                         launchSingleTop = true
                                     }
                                 },
-                                onToggleWebsiteGuard = toggleWebsiteGuardWithVpnConsent
+                                onToggleWebsiteGuard = toggleWebsiteGuardWithVpnConsent,
+                                onOpenThemeSheet = {
+                                    themeSheetFocusHomeFirst = false
+                                    showThemeSheet = true
+                                },
+                                onStartPomodoro = viewModel::startPomodoro,
+                                onStopPomodoro = viewModel::stopPomodoro,
+                                onActivateEmergencyPass = viewModel::activateEmergencyPass,
+                                onRequestAddQuickTile = {
+                                    FocusQuickTileService.requestAddTileToShade(context) { msg ->
+                                        viewModel.showSnackbarMessage(msg)
+                                    }
+                                }
                             )
                         }
                         composable(ROUTE_SCHEDULES) {
@@ -483,7 +546,8 @@ private fun FocusBlockAppShell(
                                 onToggleAlarm = viewModel::toggleEarphoneAlarm,
                                 onDeleteAlarm = viewModel::deleteEarphoneAlarm,
                                 onTestRingAlarm = viewModel::testRingEarphoneAlarm,
-                                onOpenExactAlarmSettings = openExactAlarmSettings
+                                onOpenExactAlarmSettings = openExactAlarmSettings,
+                                onUpdateContextTriggers = viewModel::updateContextTriggerConfig
                             )
                         }
                         composable(ROUTE_WEBSITES) {
@@ -539,7 +603,9 @@ private fun FocusBlockAppShell(
                         composable(ROUTE_STRICT) {
                             StrictModeScreen(
                                 uiState = uiState,
+                                appsProvider = viewModel.appsProvider,
                                 onActivateStrictMode = viewModel::activateStrictMode,
+                                onActivateEmergencyPass = viewModel::activateEmergencyPass,
                                 onBack = { navController.popBackStack() }
                             )
                         }

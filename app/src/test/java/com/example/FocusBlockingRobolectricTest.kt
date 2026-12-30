@@ -658,4 +658,213 @@ class FocusBlockingRobolectricTest {
         assertEquals("v1 수동 규칙", v1UpgradedRepo.getEnabledProfiles().first().name)
         assertEquals(setOf("com.zhiliaoapp.musically"), v1UpgradedRepo.getQuickBlockStateSnapshot().selectedPackages)
     }
+
+    @Test(timeout = 15_000)
+    fun settingsBackupAndRestore_roundTripPreservesAllManualSettings() = runBlocking {
+        app.repository.saveQuickBlockPackages(setOf("com.google.android.youtube", "com.instagram.android"))
+        app.repository.saveQuickBlockListMode(AppListMode.ALLOWLIST)
+        app.repository.saveGlobalAllowlist(setOf("com.android.dialer", "com.custom.bank"))
+        app.repository.upsertProfile(
+            BlockProfileEntity(
+                name = "도서관 집중",
+                triggerType = BlockTriggerType.SCHEDULE.name,
+                listMode = AppListMode.BLOCKLIST.name,
+                isEnabled = true,
+                packageNamesCsv = "com.twitter.android",
+                daysOfWeekCsv = "1,2,3,4,5"
+            )
+        )
+        app.repository.saveWebsiteGuardConfig(
+            com.example.data.local.WebsiteGuardConfigEntity(
+                isEnabled = true,
+                blockDohResolvers = true,
+                blockBypassApps = true,
+                blockBrowserUrlBar = true
+            )
+        )
+        app.repository.addBlockedWebsite("dcinside.com", com.example.data.local.WebsiteRuleType.DOMAIN, "디시")
+        app.repository.upsertEarphoneAlarm(
+            com.example.data.local.EarphoneAlarmEntity(
+                label = "도서관 이어폰 알람",
+                hour = 14,
+                minute = 20,
+                daysOfWeekCsv = "1,3,5",
+                earphoneOnly = true,
+                ringInSilentOrVibrate = true,
+                volumePercent = 65,
+                vibrationIntensity = 4
+            )
+        )
+
+        val snapshotSummary = com.example.service.FocusSettingsBackupManager.saveAutoSnapshot(app, app.repository)
+        assertEquals(2, snapshotSummary?.quickBlockAppsCount)
+        assertEquals(2, snapshotSummary?.globalAllowlistCount)
+        assertEquals(1, snapshotSummary?.profilesCount)
+        assertEquals(1, snapshotSummary?.websitesCount)
+        assertEquals(1, snapshotSummary?.alarmsCount)
+        assertTrue(
+            "Automatic snapshot file must exist in internal filesDir",
+            com.example.service.FocusSettingsBackupManager.getSnapshotFile(app).exists()
+        )
+
+        // When DB already has settings, verifyAndAutoRestoreIfNeeded must NOT overwrite them
+        val didOverwriteExisting = com.example.service.FocusSettingsBackupManager.verifyAndAutoRestoreIfNeeded(
+            context = app,
+            repository = app.repository
+        )
+        assertFalse("Existing DB settings must be kept untouched", didOverwriteExisting)
+
+        // Simulate empty DB while snapshot file survived (e.g., update/cloud restore)
+        AppDatabase.resetForTesting()
+        app.getDatabasePath("focus_block.db").delete()
+        val freshRepo = com.example.data.repository.FocusRepository(AppDatabase.getInstance(app).focusDao())
+        assertEquals(0, freshRepo.getAllProfiles().size)
+        assertEquals(0, freshRepo.getAllEarphoneAlarms().size)
+
+        val autoRestored = com.example.service.FocusSettingsBackupManager.verifyAndAutoRestoreIfNeeded(
+            context = app,
+            repository = freshRepo
+        )
+        assertTrue("Empty DB must automatically restore from existing snapshot file", autoRestored)
+        assertEquals(AppListMode.ALLOWLIST, freshRepo.getQuickBlockStateSnapshot().parsedListMode)
+        assertEquals(setOf("com.google.android.youtube", "com.instagram.android"), freshRepo.getQuickBlockStateSnapshot().selectedPackages)
+        assertEquals(setOf("com.android.dialer", "com.custom.bank"), freshRepo.getGlobalAllowlistSnapshot().allowedPackages)
+        assertEquals("도서관 집중", freshRepo.getAllProfiles().first().name)
+        assertEquals("dcinside.com", freshRepo.getAllBlockedWebsites().first().pattern)
+        assertEquals("도서관 이어폰 알람", freshRepo.getAllEarphoneAlarms().first().label)
+        assertEquals(65, freshRepo.getAllEarphoneAlarms().first().volumePercent)
+    }
+
+    @Test(timeout = 15_000)
+    fun appThemesAndHomeFolders_persistAndAutoRecoverAcrossUpdate() = runBlocking {
+        app.repository.saveAppPreferences(
+            com.example.data.local.AppPreferencesEntity(
+                id = 1,
+                themeMode = com.example.data.local.AppThemeMode.DARK.name,
+                colorTheme = com.example.data.local.AppColorTheme.EMERALD.name,
+                focusHomeTheme = com.example.data.local.FocusHomeTheme.FOREST.name
+            )
+        )
+        val folderId = app.repository.upsertHomeFolder(
+            com.example.data.local.HomeFolderEntity(
+                name = "업무 필수",
+                packageNamesCsv = "com.slack,com.google.android.gm,com.notion.id",
+                colorHex = "#0D9488",
+                sortOrder = 0
+            )
+        )
+        assertTrue(folderId > 0L)
+
+        val summary = com.example.service.FocusSettingsBackupManager.saveAutoSnapshot(app, app.repository)
+        assertEquals(1, summary?.homeFoldersCount)
+
+        // Simulate clean DB recovery from snapshot
+        AppDatabase.resetForTesting()
+        app.getDatabasePath("focus_block.db").delete()
+        val freshRepo = com.example.data.repository.FocusRepository(AppDatabase.getInstance(app).focusDao())
+        val restored = com.example.service.FocusSettingsBackupManager.verifyAndAutoRestoreIfNeeded(app, freshRepo)
+        assertTrue("Themes and folders must auto-restore from snapshot", restored)
+
+        val prefs = freshRepo.getAppPreferencesSnapshot()
+        assertEquals(com.example.data.local.AppThemeMode.DARK, prefs.parsedThemeMode)
+        assertEquals(com.example.data.local.AppColorTheme.EMERALD, prefs.parsedColorTheme)
+        assertEquals(com.example.data.local.FocusHomeTheme.FOREST, prefs.parsedFocusHomeTheme)
+
+        val folders = freshRepo.getAllHomeFolders()
+        assertEquals(1, folders.size)
+        assertEquals("업무 필수", folders.first().name)
+        assertEquals(setOf("com.slack", "com.google.android.gm", "com.notion.id"), folders.first().packageSet)
+    }
+
+    @Test(timeout = 15_000)
+    fun batteryOptimization_guardServiceUsesAdaptivePollingInterval() {
+        assertEquals(
+            "When AccessibilityService is connected, watchdog must back off to 4000ms safety net",
+            4000L,
+            FocusGuardForegroundService.computeNextPollIntervalMs(isAccessibilityConnected = true)
+        )
+        assertEquals(
+            "When AccessibilityService is OFF, watchdog must poll every 500ms",
+            500L,
+            FocusGuardForegroundService.computeNextPollIntervalMs(isAccessibilityConnected = false)
+        )
+    }
+
+    @Test(timeout = 15_000)
+    fun emergencyPass_temporarilyExemptsBlockedAppAndReblocksOnExpiry() = runBlocking {
+        val now = System.currentTimeMillis()
+        app.repository.startQuickBlock(
+            durationMillis = 30 * 60_000L,
+            packages = setOf("viva.republica.toss", "com.google.android.youtube"),
+            listMode = AppListMode.BLOCKLIST
+        )
+
+        // Activate a 2-minute emergency pass for Toss
+        app.repository.saveEmergencyPassState(
+            com.example.data.local.EmergencyPassEntity(
+                id = 1,
+                activePackageName = "viva.republica.toss",
+                activeAppName = "토스",
+                passEndTimeMillis = now + 2 * 60_000L,
+                cooldownEndTimeMillis = now + 62 * 60_000L,
+                durationMinutes = 2,
+                cooldownMinutes = 60
+            )
+        )
+
+        val tossBlockedDuringPass = service.evaluateAndEnforce("viva.republica.toss")
+        assertFalse("Toss must NOT be blocked while Emergency Pass is active", tossBlockedDuringPass)
+
+        val youtubeBlockedDuringPass = service.evaluateAndEnforce("com.google.android.youtube")
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("Other blocked apps must still be blocked during Toss emergency pass", youtubeBlockedDuringPass)
+        service.overlayManager.dismiss()
+
+        // Expire emergency pass -> Toss must immediately be blocked again
+        app.repository.saveEmergencyPassState(
+            com.example.data.local.EmergencyPassEntity(
+                id = 1,
+                activePackageName = "viva.republica.toss",
+                activeAppName = "토스",
+                passEndTimeMillis = now - 5_000L,
+                cooldownEndTimeMillis = now + 55 * 60_000L,
+                durationMinutes = 2,
+                cooldownMinutes = 60
+            )
+        )
+        val tossBlockedAfterExpiry = service.evaluateAndEnforce("viva.republica.toss")
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("Toss must be re-blocked immediately after Emergency Pass expires", tossBlockedAfterExpiry)
+    }
+
+    @Test(timeout = 15_000)
+    fun contextTriggers_persistInRoomV6AndAutoRecoverFromSnapshot() = runBlocking {
+        app.repository.saveContextTriggerConfig(
+            com.example.data.local.ContextTriggerConfigEntity(
+                id = 1,
+                triggerOnChargingAtNight = true,
+                chargingNightStartHour = 23,
+                chargingNightEndHour = 6,
+                triggerOnEarphoneConnected = true,
+                triggerOnWifiConnected = false,
+                autoFocusDurationMinutes = 60
+            )
+        )
+        com.example.service.FocusSettingsBackupManager.saveAutoSnapshot(app, app.repository)
+
+        AppDatabase.resetForTesting()
+        app.getDatabasePath("focus_block.db").delete()
+        val freshRepo = com.example.data.repository.FocusRepository(AppDatabase.getInstance(app).focusDao())
+        val restored = com.example.service.FocusSettingsBackupManager.verifyAndAutoRestoreIfNeeded(app, freshRepo)
+        assertTrue("Context triggers must auto-restore from snapshot", restored)
+
+        val restoredCfg = freshRepo.getContextTriggerConfigSnapshot()
+        assertTrue(restoredCfg.triggerOnChargingAtNight)
+        assertTrue(restoredCfg.triggerOnEarphoneConnected)
+        assertFalse(restoredCfg.triggerOnWifiConnected)
+        assertEquals(23, restoredCfg.chargingNightStartHour)
+        assertEquals(6, restoredCfg.chargingNightEndHour)
+        assertEquals(60, restoredCfg.autoFocusDurationMinutes)
+    }
 }
+

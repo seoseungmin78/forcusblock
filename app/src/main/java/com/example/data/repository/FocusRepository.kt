@@ -1,12 +1,17 @@
 package com.example.data.repository
 
 import com.example.data.local.AppListMode
+import com.example.data.local.AppPreferencesEntity
 import com.example.data.local.BlockEventEntity
 import com.example.data.local.BlockProfileEntity
 import com.example.data.local.BlockedWebsiteEntity
+import com.example.data.local.ContextTriggerConfigEntity
 import com.example.data.local.EarphoneAlarmEntity
+import com.example.data.local.EmergencyPassEntity
 import com.example.data.local.FocusDao
 import com.example.data.local.GlobalAllowlistEntity
+import com.example.data.local.HomeFolderEntity
+import com.example.data.local.PomodoroStateEntity
 import com.example.data.local.QuickBlockStateEntity
 import com.example.data.local.StrictModeEntity
 import com.example.data.local.WebsiteGuardConfigEntity
@@ -38,6 +43,20 @@ class FocusRepository(private val dao: FocusDao) {
         dao.observeWebsiteGuardConfig().map { it ?: WebsiteGuardConfigEntity() }
 
     val earphoneAlarms: Flow<List<EarphoneAlarmEntity>> = dao.observeEarphoneAlarms()
+
+    val appPreferences: Flow<AppPreferencesEntity> =
+        dao.observeAppPreferences().map { it ?: AppPreferencesEntity() }
+
+    val homeFolders: Flow<List<HomeFolderEntity>> = dao.observeHomeFolders()
+
+    val pomodoroState: Flow<PomodoroStateEntity> =
+        dao.observePomodoroState().map { it ?: PomodoroStateEntity() }
+
+    val contextTriggerConfig: Flow<ContextTriggerConfigEntity> =
+        dao.observeContextTriggerConfig().map { it ?: ContextTriggerConfigEntity() }
+
+    val emergencyPassState: Flow<EmergencyPassEntity> =
+        dao.observeEmergencyPassState().map { it ?: EmergencyPassEntity() }
 
     fun observeLastSevenDaysEvents(): Flow<List<BlockEventEntity>> {
         val cal = Calendar.getInstance().apply {
@@ -265,5 +284,91 @@ class FocusRepository(private val dao: FocusDao) {
 
     suspend fun deleteEarphoneAlarm(id: Long) {
         dao.deleteEarphoneAlarmById(id)
+    }
+
+    suspend fun getAllProfiles(): List<BlockProfileEntity> = dao.getAllProfiles()
+
+    suspend fun getAllBlockedWebsites(): List<BlockedWebsiteEntity> = dao.getAllBlockedWebsites()
+
+    suspend fun getAllEarphoneAlarms(): List<EarphoneAlarmEntity> = dao.getAllEarphoneAlarms()
+
+    suspend fun getAppPreferencesSnapshot(): AppPreferencesEntity =
+        dao.getAppPreferences() ?: AppPreferencesEntity()
+
+    suspend fun saveAppPreferences(prefs: AppPreferencesEntity) {
+        dao.saveAppPreferences(prefs.copy(id = 1))
+    }
+
+    suspend fun getAllHomeFolders(): List<HomeFolderEntity> = dao.getAllHomeFolders()
+
+    suspend fun upsertHomeFolder(folder: HomeFolderEntity): Long = dao.upsertHomeFolder(folder)
+
+    suspend fun deleteHomeFolder(id: Long) = dao.deleteHomeFolderById(id)
+
+    suspend fun getPomodoroStateSnapshot(): PomodoroStateEntity =
+        dao.getPomodoroState() ?: PomodoroStateEntity()
+
+    suspend fun savePomodoroState(state: PomodoroStateEntity) {
+        dao.savePomodoroState(state.copy(id = 1))
+    }
+
+    suspend fun getContextTriggerConfigSnapshot(): ContextTriggerConfigEntity =
+        dao.getContextTriggerConfig() ?: ContextTriggerConfigEntity()
+
+    suspend fun saveContextTriggerConfig(config: ContextTriggerConfigEntity) {
+        dao.saveContextTriggerConfig(config.copy(id = 1))
+    }
+
+    suspend fun getEmergencyPassStateSnapshot(): EmergencyPassEntity =
+        dao.getEmergencyPassState() ?: EmergencyPassEntity()
+
+    suspend fun saveEmergencyPassState(state: EmergencyPassEntity) {
+        dao.saveEmergencyPassState(state.copy(id = 1))
+    }
+
+    suspend fun restoreAllFromBackup(
+        quickBlock: QuickBlockStateEntity,
+        globalAllowlist: GlobalAllowlistEntity,
+        profiles: List<BlockProfileEntity>,
+        websiteGuardConfig: WebsiteGuardConfigEntity,
+        blockedWebsites: List<BlockedWebsiteEntity>,
+        earphoneAlarms: List<EarphoneAlarmEntity>,
+        appPreferences: AppPreferencesEntity? = null,
+        homeFolders: List<HomeFolderEntity>? = null,
+        contextTriggerConfig: ContextTriggerConfigEntity? = null
+    ) {
+        dao.saveQuickBlockState(quickBlock.copy(id = 1))
+        dao.saveGlobalAllowlist(globalAllowlist.copy(id = 1, defaultsInitialized = true))
+
+        dao.clearAllProfiles()
+        for (profile in profiles) {
+            dao.upsertProfile(profile.copy(id = 0))
+        }
+
+        dao.saveWebsiteGuardConfig(websiteGuardConfig.copy(id = 1))
+        dao.clearAllBlockedWebsites()
+        if (blockedWebsites.isNotEmpty()) {
+            dao.upsertBlockedWebsites(blockedWebsites.map { it.copy(id = 0) })
+        }
+
+        dao.clearAllEarphoneAlarms()
+        for (alarm in earphoneAlarms) {
+            dao.upsertEarphoneAlarm(alarm.copy(id = 0))
+        }
+
+        if (appPreferences != null) {
+            dao.saveAppPreferences(appPreferences.copy(id = 1))
+        }
+
+        if (homeFolders != null) {
+            dao.clearAllHomeFolders()
+            for (folder in homeFolders) {
+                dao.upsertHomeFolder(folder.copy(id = 0))
+            }
+        }
+
+        if (contextTriggerConfig != null) {
+            dao.saveContextTriggerConfig(contextTriggerConfig.copy(id = 1))
+        }
     }
 }

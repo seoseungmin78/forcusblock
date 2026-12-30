@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Shield
@@ -49,6 +50,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
@@ -87,6 +89,9 @@ import com.example.ui.components.AppIconView
 import com.example.ui.components.AppPickerMode
 import com.example.ui.components.AppPickerSheet
 import com.example.ui.components.CountdownArcGauge
+import com.example.ui.components.EmergencyPassCard
+import com.example.ui.components.PomodoroRoutineCard
+import com.example.ui.components.QuickSettingsTileBannerCard
 import com.example.ui.theme.CobaltLight
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.MintAccent
@@ -116,6 +121,11 @@ fun HomeScreen(
     onOpenStrictMode: () -> Unit,
     onOpenWebsiteSettings: () -> Unit,
     onToggleWebsiteGuard: (Boolean) -> Unit,
+    onOpenThemeSheet: () -> Unit = {},
+    onStartPomodoro: (Int, Int, Int) -> Unit = { _, _, _ -> },
+    onStopPomodoro: () -> Unit = {},
+    onActivateEmergencyPass: (String, String, Int) -> Unit = { _, _, _ -> },
+    onRequestAddQuickTile: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedMinutes by rememberSaveable { mutableIntStateOf(30) }
@@ -204,6 +214,16 @@ fun HomeScreen(
                                     )
                                 }
                             }
+                        }
+                        IconButton(
+                            onClick = onOpenThemeSheet,
+                            modifier = Modifier.testTag("home_header_theme_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Palette,
+                                contentDescription = "앱 테마 및 다크 모드 설정",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                         Surface(
                             color = MaterialTheme.colorScheme.primaryContainer,
@@ -339,6 +359,31 @@ fun HomeScreen(
                             }
                     )
                 }
+            }
+
+            // Pomodoro Focus-Break Cycle Card
+            item {
+                PomodoroRoutineCard(
+                    uiState = uiState,
+                    onStartPomodoro = onStartPomodoro,
+                    onStopPomodoro = onStopPomodoro
+                )
+            }
+
+            // Emergency 1-Time Temporary Unlock Pass Card (with Cooldown)
+            item {
+                EmergencyPassCard(
+                    uiState = uiState,
+                    appsProvider = appsProvider,
+                    onActivateEmergencyPass = onActivateEmergencyPass
+                )
+            }
+
+            // 1-Tap Notification Shade Quick Settings Tile Banner
+            item {
+                QuickSettingsTileBannerCard(
+                    onRequestAddQuickTile = onRequestAddQuickTile
+                )
             }
 
             // Strict Mode Integrated Card (moved into Home so Earphone Alarm has its own bottom tab)

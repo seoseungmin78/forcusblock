@@ -57,10 +57,12 @@ import com.example.R
 import com.example.data.local.AppListMode
 import com.example.data.local.BlockProfileEntity
 import com.example.data.local.BlockTriggerType
+import com.example.data.local.ContextTriggerConfigEntity
 import com.example.data.local.EarphoneAlarmEntity
 import com.example.data.repository.InstalledAppsProvider
 import com.example.service.FocusRuleEvaluator
 import com.example.ui.components.AppIconView
+import com.example.ui.components.ContextTriggersCard
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.viewmodel.FocusUiState
 
@@ -84,6 +86,7 @@ fun SchedulesScreen(
     onDeleteAlarm: (EarphoneAlarmEntity) -> Unit,
     onTestRingAlarm: (EarphoneAlarmEntity) -> Unit,
     onOpenExactAlarmSettings: () -> Unit,
+    onUpdateContextTriggers: (ContextTriggerConfigEntity) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedSection by rememberSaveable { mutableIntStateOf(0) }
@@ -265,6 +268,13 @@ fun SchedulesScreen(
                     ),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
+            // Context-Aware Auto-Focus Triggers Card (Zero Location Permission)
+            item {
+                ContextTriggersCard(
+                    config = uiState.contextTriggers,
+                    onUpdateConfig = onUpdateContextTriggers
+                )
+            }
 
             // Starter Templates Strip
             item {

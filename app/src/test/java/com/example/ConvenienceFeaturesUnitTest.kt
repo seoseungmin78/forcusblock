@@ -1,0 +1,240 @@
+package com.example
+
+import com.example.data.local.AppListMode
+import com.example.data.local.ContextTriggerConfigEntity
+import com.example.data.local.HomeFolderEntity
+import com.example.data.local.PomodoroPhase
+import com.example.data.local.QuickBlockStateEntity
+import com.example.data.repository.InstalledAppInfo
+import com.example.service.ContextTriggerKind
+import com.example.service.FocusContextTriggerManager
+import com.example.service.FocusRuleEvaluator
+import com.example.service.PomodoroCycleEngine
+import com.example.service.PomodoroTransitionKind
+import com.example.service.SmartAppCategorizer
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.Calendar
+
+class ConvenienceFeaturesUnitTest {
+
+    @Test
+    fun pomodoroCycleEngine_runsFullFocusBreakFocusCompletionLifecycle() {
+        val t0 = 1_700_000_000_000L
+        val started = PomodoroCycleEngine.createStartedState(
+            focusMinutes = 25,
+            breakMinutes = 5,
+            totalCycles = 2,
+            nowMillis = t0
+        )
+        assertTrue(started.isActive)
+        assertEquals(PomodoroPhase.FOCUS, started.parsedPhase)
+        assertEquals(1, started.currentCycle)
+        assertEquals(2, started.totalCycles)
+        assertEquals(t0 + 25 * 60_000L, started.phaseEndTimeMillis)
+
+        // Mid-focus: no transition
+        val midFocus = PomodoroCycleEngine.evaluateStep(started, t0 + 10 * 60_000L)
+        assertEquals(PomodoroTransitionKind.NONE, midFocus.transition)
+
+        // Focus 1 expires -> enters Break 1 and stops quick block
+        val tFocus1End = t0 + 25 * 60_000L
+        val toBreak = PomodoroCycleEngine.evaluateStep(started, tFocus1End)
+        assertEquals(PomodoroTransitionKind.ENTERED_BREAK, toBreak.transition)
+        assertTrue(toBreak.shouldStopQuickBlock)
+        assertEquals(PomodoroPhase.BREAK, toBreak.nextState.parsedPhase)
+        assertEquals(1, toBreak.nextState.currentCycle)
+        assertEquals(tFocus1End + 5 * 60_000L, toBreak.nextState.phaseEndTimeMillis)
+
+        // Break 1 expires -> enters Focus 2 and re-starts quick block
+        val tBreak1End = tFocus1End + 5 * 60_000L
+        val toFocus2 = PomodoroCycleEngine.evaluateStep(toBreak.nextState, tBreak1End)
+        assertEquals(PomodoroTransitionKind.ENTERED_NEXT_FOCUS, toFocus2.transition)
+        assertEquals(25 * 60_000L, toFocus2.shouldStartQuickBlockForMillis)
+        assertEquals(PomodoroPhase.FOCUS, toFocus2.nextState.parsedPhase)
+        assertEquals(2, toFocus2.nextState.currentCycle)
+
+        // Focus 2 (final cycle) expires -> completes all cycles
+        val tFocus2End = tBreak1End + 25 * 60_000L
+        val completed = PomodoroCycleEngine.evaluateStep(toFocus2.nextState, tFocus2End)
+        assertEquals(PomodoroTransitionKind.COMPLETED_ALL_CYCLES, completed.transition)
+        assertFalse(completed.nextState.isActive)
+        assertTrue(completed.shouldStopQuickBlock)
+    }
+
+    @Test
+    fun contextTrigger_evaluatesOvernightChargingWindowAndCooldown() {
+        val quickBlockReady = QuickBlockStateEntity(
+            isActive = false,
+            endTimeMillis = 0L,
+            selectedPackagesCsv = "com.google.android.youtube",
+            listMode = AppListMode.BLOCKLIST.name
+        )
+        val config = ContextTriggerConfigEntity(
+            triggerOnChargingAtNight = true,
+            chargingNightStartHour = 22,
+            chargingNightEndHour = 7,
+            triggerOnEarphoneConnected = true,
+            triggerOnWifiConnected = true,
+            autoFocusDurationMinutes = 45,
+            lastTriggeredAtMillis = 0L
+        )
+
+        // 23:30 should trigger night charging
+        val calLateNight = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 23)
+            set(Calendar.MINUTE, 30)
+            set(Calendar.SECOND, 0)
+        }.timeInMillis
+        assertTrue(
+            FocusContextTriggerManager.shouldFireContextTrigger(
+                kind = ContextTriggerKind.CHARGING_NIGHT,
+                config = config,
+                quickBlock = quickBlockReady,
+                nowMillis = calLateNight
+            )
+        )
+
+        // 03:00 (after midnight, before 07:00) should also trigger
+        val calEarlyMorning = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 3)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+        }.timeInMillis
+        assertTrue(
+            FocusContextTriggerManager.shouldFireContextTrigger(
+                kind = ContextTriggerKind.CHARGING_NIGHT,
+                config = config,
+                quickBlock = quickBlockReady,
+                nowMillis = calEarlyMorning
+            )
+        )
+
+        // 14:00 daytime must NOT trigger night charging
+        val calAfternoon = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 14)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+        }.timeInMillis
+        assertFalse(
+            FocusContextTriggerManager.shouldFireContextTrigger(
+                kind = ContextTriggerKind.CHARGING_NIGHT,
+                config = config,
+                quickBlock = quickBlockReady,
+                nowMillis = calAfternoon
+            )
+        )
+
+        // Earphone & Wi-Fi triggers fire during daytime
+        assertTrue(
+            FocusContextTriggerManager.shouldFireContextTrigger(
+                kind = ContextTriggerKind.EARPHONE_CONNECTED,
+                config = config,
+                quickBlock = quickBlockReady,
+                nowMillis = calAfternoon
+            )
+        )
+        assertTrue(
+            FocusContextTriggerManager.shouldFireContextTrigger(
+                kind = ContextTriggerKind.WIFI_CONNECTED,
+                config = config,
+                quickBlock = quickBlockReady,
+                nowMillis = calAfternoon
+            )
+        )
+
+        // 15-minute cooldown suppresses re-triggering
+        val inCooldown = config.copy(lastTriggeredAtMillis = calAfternoon - 5 * 60_000L)
+        assertFalse(
+            FocusContextTriggerManager.shouldFireContextTrigger(
+                kind = ContextTriggerKind.WIFI_CONNECTED,
+                config = inCooldown,
+                quickBlock = quickBlockReady,
+                nowMillis = calAfternoon
+            )
+        )
+
+        // Already running Quick Block is never interrupted
+        val alreadyRunning = quickBlockReady.copy(
+            isActive = true,
+            endTimeMillis = calAfternoon + 30 * 60_000L
+        )
+        assertFalse(
+            FocusContextTriggerManager.shouldFireContextTrigger(
+                kind = ContextTriggerKind.EARPHONE_CONNECTED,
+                config = config,
+                quickBlock = alreadyRunning,
+                nowMillis = calAfternoon
+            )
+        )
+    }
+
+    @Test
+    fun emergencyPassExempt_bypassesOnlyExemptPackageDuringBlock() {
+        val now = 1_700_000_000_000L
+        val quickBlock = QuickBlockStateEntity(
+            isActive = true,
+            endTimeMillis = now + 30 * 60_000L,
+            totalDurationMillis = 30 * 60_000L,
+            selectedPackagesCsv = "viva.republica.toss,com.google.android.youtube",
+            listMode = AppListMode.BLOCKLIST.name
+        )
+
+        // Toss is exempted via active emergency pass -> NOT blocked
+        val tossDecision = FocusRuleEvaluator.evaluate(
+            packageName = "viva.republica.toss",
+            quickBlock = quickBlock,
+            enabledProfiles = emptyList(),
+            todayUsageMillisForPackage = 0L,
+            nowMillis = now,
+            globalAllowedPackages = emptySet(),
+            emergencyPassExemptPackage = "viva.republica.toss"
+        )
+        assertFalse("Exempt package must not be blocked", tossDecision.isBlocked)
+
+        // YouTube is NOT exempted -> MUST remain blocked
+        val youtubeDecision = FocusRuleEvaluator.evaluate(
+            packageName = "com.google.android.youtube",
+            quickBlock = quickBlock,
+            enabledProfiles = emptyList(),
+            todayUsageMillisForPackage = 0L,
+            nowMillis = now,
+            globalAllowedPackages = emptySet(),
+            emergencyPassExemptPackage = "viva.republica.toss"
+        )
+        assertTrue("Non-exempt package must still be blocked", youtubeDecision.isBlocked)
+    }
+
+    @Test
+    fun smartAppCategorizer_groupsKoreanAndGlobalAppsAndSkipsExistingFolders() {
+        val installed = listOf(
+            InstalledAppInfo("viva.republica.toss", "토스", isSystemApp = false),
+            InstalledAppInfo("com.kakaobank.channel", "카카오뱅크", isSystemApp = false),
+            InstalledAppInfo("com.Slack", "Slack", isSystemApp = false),
+            InstalledAppInfo("com.kakao.talk", "카카오톡", isSystemApp = false),
+            InstalledAppInfo("com.nhn.android.nmap", "네이버 지도", isSystemApp = false),
+            InstalledAppInfo("com.android.chrome", "Chrome", isSystemApp = false)
+        )
+
+        val existing = listOf(
+            HomeFolderEntity(
+                id = 1,
+                name = "직접 만든 폴더",
+                packageNamesCsv = "com.android.chrome"
+            )
+        )
+
+        val suggestions = SmartAppCategorizer.suggestFolders(installed, existing)
+        val byName = suggestions.associateBy { it.name }
+
+        assertTrue("Finance folder should include Toss & KakaoBank", byName["금융 · 결제"]?.apps?.size == 2)
+        assertTrue("Work folder should include Slack", byName["업무 · 생산성"]?.apps?.any { it.packageName == "com.Slack" } == true)
+        assertTrue("Messenger folder should include KakaoTalk", byName["메신저 · 소통"]?.apps?.any { it.packageName == "com.kakao.talk" } == true)
+        assertTrue("Transport folder should include Naver Map", byName["교통 · 지도 · 생활"]?.apps?.any { it.packageName == "com.nhn.android.nmap" } == true)
+        assertNull("Chrome is already folderized so Util folder should not be suggested", byName["유틸 · 도구"])
+    }
+}

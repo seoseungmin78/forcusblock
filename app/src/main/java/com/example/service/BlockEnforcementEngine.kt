@@ -13,6 +13,7 @@ import com.example.FocusBlockApp
 import com.example.MainActivity
 import com.example.data.local.BlockProfileEntity
 import com.example.data.local.BlockTriggerType
+import com.example.data.local.EmergencyPassEntity
 import com.example.data.local.QuickBlockStateEntity
 import com.example.data.local.StrictModeEntity
 import kotlinx.coroutines.Dispatchers
@@ -116,7 +117,8 @@ class BlockEnforcementEngine(private val app: FocusBlockApp) {
             val profiles = app.repository.getEnabledProfiles()
             val strict = app.repository.getStrictModeStateSnapshot()
             val webConfig = app.repository.getWebsiteGuardConfigSnapshot()
-            RuleSnapshot(global.allowedPackages, quick, profiles, strict, webConfig)
+            val emergencyPass = app.repository.getEmergencyPassStateSnapshot()
+            RuleSnapshot(global.allowedPackages, quick, profiles, strict, webConfig, emergencyPass)
         }
 
         // Anti-bypass guard: block third-party VPN / Proxy / Tor apps while Website Guard anti-bypass is active
@@ -158,6 +160,7 @@ class BlockEnforcementEngine(private val app: FocusBlockApp) {
         }
 
         if (pkg in snapshot.globalAllowed) return false
+        if (snapshot.emergencyPass.isPassActiveFor(pkg, now)) return false
 
         val isTargetedByQuick = snapshot.quickState.isCurrentlyRunning(now) &&
             FocusRuleEvaluator.isPackageTargetedByQuickBlock(pkg, snapshot.quickState)
@@ -175,13 +178,20 @@ class BlockEnforcementEngine(private val app: FocusBlockApp) {
             0L
         }
 
+        val emergencyExemptPkg = if (snapshot.emergencyPass.isAnyPassActive(now)) {
+            snapshot.emergencyPass.activePackageName
+        } else {
+            null
+        }
+
         val decision = FocusRuleEvaluator.evaluate(
             packageName = pkg,
             quickBlock = snapshot.quickState,
             enabledProfiles = matchingProfiles,
             todayUsageMillisForPackage = todayUsageMs,
             nowMillis = now,
-            globalAllowedPackages = snapshot.globalAllowed
+            globalAllowedPackages = snapshot.globalAllowed,
+            emergencyPassExemptPackage = emergencyExemptPkg
         )
 
         if (!decision.isBlocked) return false
@@ -374,7 +384,8 @@ class BlockEnforcementEngine(private val app: FocusBlockApp) {
         val quickState: QuickBlockStateEntity,
         val enabledProfiles: List<BlockProfileEntity>,
         val strictState: StrictModeEntity,
-        val webConfig: com.example.data.local.WebsiteGuardConfigEntity
+        val webConfig: com.example.data.local.WebsiteGuardConfigEntity,
+        val emergencyPass: EmergencyPassEntity
     )
 
     companion object {

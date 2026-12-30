@@ -172,4 +172,166 @@ class EarphoneAlarmUnitTest {
             }
         }
     }
+
+    @Test
+    fun decisionMatrix_activeCall_suppressesSoundAndVibration() {
+        val alarm = sampleAlarm(earphoneOnly = false, ringInSilentOrVibrate = true, vibrationEnabled = true)
+        val decision = EarphoneAlarmDecisionEngine.evaluateAlarmOutput(
+            alarm = alarm,
+            isEarphoneConnected = true,
+            ringerMode = RingerModeState.NORMAL,
+            isInCall = true
+        )
+        assertFalse("Sound must NOT play during an active phone/VoIP call", decision.shouldPlaySound)
+        assertFalse("Vibration must pause during an active call", decision.shouldVibrate)
+        assertTrue(decision.suppressedByActiveCall)
+        assertTrue(decision.statusBadgeText.contains("통화 중"))
+    }
+
+    @Test
+    fun liveTransition_earphoneUnplugAndReplug_earphoneOnlyAlarm() {
+        val alarm = sampleAlarm(earphoneOnly = true, ringInSilentOrVibrate = false)
+
+        // 1) Ringing on earphone -> earphone unplugged mid-ring -> immediate STOP_SOUND
+        val unplugged = EarphoneAlarmDecisionEngine.computeLiveRingingTransition(
+            alarm = alarm,
+            isEarphoneConnected = false,
+            ringerMode = RingerModeState.NORMAL,
+            isInCall = false,
+            isAudioFocusLost = false,
+            wasSoundPlaying = true,
+            wasUsingMediaStream = true,
+            wasVibrating = true
+        )
+        assertEquals(
+            com.example.service.LiveSoundTransitionAction.STOP_SOUND,
+            unplugged.soundAction
+        )
+        assertFalse(unplugged.nextDecision.shouldPlaySound)
+
+        // 2) Ringing silently (unplugged) -> earphone connected mid-ring -> starts on USAGE_MEDIA
+        val pluggedIn = EarphoneAlarmDecisionEngine.computeLiveRingingTransition(
+            alarm = alarm,
+            isEarphoneConnected = true,
+            ringerMode = RingerModeState.NORMAL,
+            isInCall = false,
+            isAudioFocusLost = false,
+            wasSoundPlaying = false,
+            wasUsingMediaStream = false,
+            wasVibrating = true
+        )
+        assertEquals(
+            com.example.service.LiveSoundTransitionAction.START_OR_SWITCH_TO_EARPHONE_MEDIA,
+            pluggedIn.soundAction
+        )
+        assertTrue(pluggedIn.nextDecision.shouldPlaySound)
+        assertTrue(pluggedIn.nextDecision.useEarphoneOnlyMediaStream)
+    }
+
+    @Test
+    fun liveTransition_speakerAllowed_switchesBetweenMediaAndAlarmStreams() {
+        val alarm = sampleAlarm(earphoneOnly = false, ringInSilentOrVibrate = false)
+
+        // 1) Playing on earphones (USAGE_MEDIA) -> unplugged -> switch to speaker (USAGE_ALARM)
+        val toSpeaker = EarphoneAlarmDecisionEngine.computeLiveRingingTransition(
+            alarm = alarm,
+            isEarphoneConnected = false,
+            ringerMode = RingerModeState.NORMAL,
+            isInCall = false,
+            isAudioFocusLost = false,
+            wasSoundPlaying = true,
+            wasUsingMediaStream = true,
+            wasVibrating = true
+        )
+        assertEquals(
+            com.example.service.LiveSoundTransitionAction.START_OR_SWITCH_TO_SPEAKER_ALARM,
+            toSpeaker.soundAction
+        )
+        assertFalse(toSpeaker.nextDecision.useEarphoneOnlyMediaStream)
+
+        // 2) Playing on speaker (USAGE_ALARM) -> earphones plugged in -> switch to earphone-only (USAGE_MEDIA)
+        val toEarphone = EarphoneAlarmDecisionEngine.computeLiveRingingTransition(
+            alarm = alarm,
+            isEarphoneConnected = true,
+            ringerMode = RingerModeState.NORMAL,
+            isInCall = false,
+            isAudioFocusLost = false,
+            wasSoundPlaying = true,
+            wasUsingMediaStream = false,
+            wasVibrating = true
+        )
+        assertEquals(
+            com.example.service.LiveSoundTransitionAction.START_OR_SWITCH_TO_EARPHONE_MEDIA,
+            toEarphone.soundAction
+        )
+        assertTrue(toEarphone.nextDecision.useEarphoneOnlyMediaStream)
+    }
+
+    @Test
+    fun liveTransition_incomingCallAndEndCall_pausesAndResumesCleanly() {
+        val alarm = sampleAlarm(earphoneOnly = true, ringInSilentOrVibrate = true)
+
+        // Call arrives while ringing on earphone -> stops both sound & vibration
+        val callStarted = EarphoneAlarmDecisionEngine.computeLiveRingingTransition(
+            alarm = alarm,
+            isEarphoneConnected = true,
+            ringerMode = RingerModeState.NORMAL,
+            isInCall = true,
+            isAudioFocusLost = false,
+            wasSoundPlaying = true,
+            wasUsingMediaStream = true,
+            wasVibrating = true
+        )
+        assertEquals(com.example.service.LiveSoundTransitionAction.STOP_SOUND, callStarted.soundAction)
+        assertEquals(com.example.service.LiveVibrationTransitionAction.STOP_VIBRATION, callStarted.vibrationAction)
+
+        // Call ends while earphones still connected -> resumes sound on USAGE_MEDIA & vibration
+        val callEnded = EarphoneAlarmDecisionEngine.computeLiveRingingTransition(
+            alarm = alarm,
+            isEarphoneConnected = true,
+            ringerMode = RingerModeState.NORMAL,
+            isInCall = false,
+            isAudioFocusLost = false,
+            wasSoundPlaying = false,
+            wasUsingMediaStream = true,
+            wasVibrating = false
+        )
+        assertEquals(
+            com.example.service.LiveSoundTransitionAction.START_OR_SWITCH_TO_EARPHONE_MEDIA,
+            callEnded.soundAction
+        )
+        assertEquals(com.example.service.LiveVibrationTransitionAction.START_VIBRATION, callEnded.vibrationAction)
+    }
+
+    @Test
+    fun liveTransition_ringerModeChangedMidRing_respectsSilentPolicy() {
+        val alarm = sampleAlarm(earphoneOnly = true, ringInSilentOrVibrate = false)
+
+        val mutedMidRing = EarphoneAlarmDecisionEngine.computeLiveRingingTransition(
+            alarm = alarm,
+            isEarphoneConnected = true,
+            ringerMode = RingerModeState.SILENT,
+            isInCall = false,
+            isAudioFocusLost = false,
+            wasSoundPlaying = true,
+            wasUsingMediaStream = true,
+            wasVibrating = true
+        )
+        assertEquals(com.example.service.LiveSoundTransitionAction.STOP_SOUND, mutedMidRing.soundAction)
+
+        val unmutedMidRing = EarphoneAlarmDecisionEngine.computeLiveRingingTransition(
+            alarm = alarm,
+            isEarphoneConnected = true,
+            ringerMode = RingerModeState.NORMAL,
+            isInCall = false,
+            isAudioFocusLost = false,
+            wasSoundPlaying = false,
+            wasUsingMediaStream = true,
+            wasVibrating = true
+        )
+        assertEquals(
+            com.example.service.LiveSoundTransitionAction.START_OR_SWITCH_TO_EARPHONE_MEDIA,
+            unmutedMidRing.soundAction
+        )
+    }
 }

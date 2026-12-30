@@ -25,8 +25,14 @@ interface FocusDao {
     @Query("UPDATE block_profiles SET isEnabled = :enabled WHERE id = :id")
     suspend fun setProfileEnabled(id: Long, enabled: Boolean)
 
+    @Query("SELECT * FROM block_profiles ORDER BY createdAt DESC")
+    suspend fun getAllProfiles(): List<BlockProfileEntity>
+
     @Query("DELETE FROM block_profiles WHERE id = :id")
     suspend fun deleteProfileById(id: Long)
+
+    @Query("DELETE FROM block_profiles")
+    suspend fun clearAllProfiles()
 
     // Quick Block
     @Query("SELECT * FROM quick_block_state WHERE id = 1")
@@ -119,6 +125,68 @@ interface FocusDao {
     @Query("UPDATE earphone_alarms SET isEnabled = :enabled WHERE id = :id")
     suspend fun setEarphoneAlarmEnabled(id: Long, enabled: Boolean)
 
+    @Query("SELECT * FROM earphone_alarms ORDER BY hour ASC, minute ASC, id ASC")
+    suspend fun getAllEarphoneAlarms(): List<EarphoneAlarmEntity>
+
     @Query("DELETE FROM earphone_alarms WHERE id = :id")
     suspend fun deleteEarphoneAlarmById(id: Long)
+
+    @Query("DELETE FROM earphone_alarms")
+    suspend fun clearAllEarphoneAlarms()
+
+    // App Preferences (Theme, Dark Mode, Focus Home Theme)
+    @Query("SELECT * FROM app_preferences WHERE id = 1")
+    fun observeAppPreferences(): Flow<AppPreferencesEntity?>
+
+    @Query("SELECT * FROM app_preferences WHERE id = 1")
+    suspend fun getAppPreferences(): AppPreferencesEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveAppPreferences(prefs: AppPreferencesEntity)
+
+    // Focus Home App Folders
+    @Query("SELECT * FROM home_folders ORDER BY sortOrder ASC, createdAt ASC")
+    fun observeHomeFolders(): Flow<List<HomeFolderEntity>>
+
+    @Query("SELECT * FROM home_folders ORDER BY sortOrder ASC, createdAt ASC")
+    suspend fun getAllHomeFolders(): List<HomeFolderEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertHomeFolder(folder: HomeFolderEntity): Long
+
+    @Query("DELETE FROM home_folders WHERE id = :id")
+    suspend fun deleteHomeFolderById(id: Long)
+
+    @Query("DELETE FROM home_folders")
+    suspend fun clearAllHomeFolders()
+
+    // Pomodoro Cycle State
+    @Query("SELECT * FROM pomodoro_state WHERE id = 1")
+    fun observePomodoroState(): Flow<PomodoroStateEntity?>
+
+    @Query("SELECT * FROM pomodoro_state WHERE id = 1")
+    suspend fun getPomodoroState(): PomodoroStateEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun savePomodoroState(state: PomodoroStateEntity)
+
+    // Context-Aware Automation Triggers
+    @Query("SELECT * FROM context_trigger_config WHERE id = 1")
+    fun observeContextTriggerConfig(): Flow<ContextTriggerConfigEntity?>
+
+    @Query("SELECT * FROM context_trigger_config WHERE id = 1")
+    suspend fun getContextTriggerConfig(): ContextTriggerConfigEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveContextTriggerConfig(config: ContextTriggerConfigEntity)
+
+    // Emergency Temporary Unlock Pass
+    @Query("SELECT * FROM emergency_pass_state WHERE id = 1")
+    fun observeEmergencyPassState(): Flow<EmergencyPassEntity?>
+
+    @Query("SELECT * FROM emergency_pass_state WHERE id = 1")
+    suspend fun getEmergencyPassState(): EmergencyPassEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveEmergencyPassState(state: EmergencyPassEntity)
 }

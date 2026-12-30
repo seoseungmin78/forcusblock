@@ -6,9 +6,20 @@ import com.example.data.repository.FocusRepository
 import com.example.data.repository.InstalledAppsProvider
 import com.example.data.repository.UsageStatsProvider
 import com.example.service.BlockEnforcementEngine
+import com.example.service.EarphoneAlarmScheduler
 import com.example.service.FocusNotificationHelper
+import com.example.service.FocusSettingsBackupManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 
 class FocusBlockApp : Application() {
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     lateinit var database: AppDatabase
         private set
     lateinit var repository: FocusRepository
@@ -21,6 +32,8 @@ class FocusBlockApp : Application() {
         private set
     lateinit var enforcementEngine: BlockEnforcementEngine
         private set
+    lateinit var contextTriggerManager: com.example.service.FocusContextTriggerManager
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -31,5 +44,53 @@ class FocusBlockApp : Application() {
         notificationHelper = FocusNotificationHelper(this)
         notificationHelper.ensureChannel()
         enforcementEngine = BlockEnforcementEngine(this)
+        contextTriggerManager = com.example.service.FocusContextTriggerManager(this)
+        contextTriggerManager.start()
+
+        startAutomaticSettingsPreservation()
+    }
+
+    /**
+     * Automatically checks existing saved settings on startup/update, recovers silently if DB
+     * was empty while a snapshot exists, and continuously mirrors manual changes to the
+     * internal snapshot file without requiring any manual backup/restore action.
+     */
+    private fun startAutomaticSettingsPreservation() {
+        appScope.launch {
+            val restored = FocusSettingsBackupManager.verifyAndAutoRestoreIfNeeded(
+                context = this@FocusBlockApp,
+                repository = repository
+            )
+            if (restored) {
+                EarphoneAlarmScheduler.rescheduleAllEnabled(this@FocusBlockApp, repository)
+            }
+
+            // Continuously mirror any manual setting change to focus_settings_snapshot.json
+            combine(
+                repository.quickBlockState,
+                repository.globalAllowlist,
+                repository.profiles,
+                repository.websiteGuardConfig,
+                repository.blockedWebsites
+            ) { quick, allow, profiles, webCfg, sites ->
+                listOf(quick, allow, profiles, webCfg, sites)
+            }.combine(
+                combine(
+                    repository.earphoneAlarms,
+                    repository.appPreferences,
+                    repository.homeFolders,
+                    repository.contextTriggerConfig
+                ) { alarms, prefs, folders, triggers ->
+                    listOf(alarms, prefs, folders, triggers)
+                }
+            ) { core, extra ->
+                core to extra
+            }
+                .drop(1)
+                .collect {
+                    delay(400)
+                    FocusSettingsBackupManager.saveAutoSnapshot(this@FocusBlockApp, repository)
+                }
+        }
     }
 }
