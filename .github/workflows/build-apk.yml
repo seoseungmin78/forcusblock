@@ -72,22 +72,25 @@ jobs:
             SIGNING_SOURCE="repo-file"
           fi
 
-          # 3. Third priority: recover existing signing keystore artifact via 2-step curl redirect
-          # (avoids gh api 302 Authorization-header issues on Azure Blob Storage)
+          # 3. Third priority: recover existing signing keystore artifact via 2-step GET curl redirect
+          # (uses genuine GET per GitHub REST API, POSIX-safe Location header parsing, and avoids sending Authorization to Azure Blob)
           if [ -z "$SIGNING_SOURCE" ]; then
             ARTIFACT_ID=$(curl -fsSL \
               -H "Authorization: Bearer ${GH_TOKEN}" \
               -H "Accept: application/vnd.github+json" \
               "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/artifacts?name=focusblock-signing-keystore&per_page=30" \
-              | jq -r '[.artifacts[] | select(.expired == false)] | sort_by(.created_at) | last | .id // empty' 2>/dev/null || true)
+              | python3 -c "import json,sys; data=json.load(sys.stdin); items=[a for a in data.get('artifacts',[]) if not a.get('expired')]; items.sort(key=lambda a: a.get('created_at','')); print(items[-1]['id'] if items else '')" 2>/dev/null || true)
 
             if [ -n "${ARTIFACT_ID:-}" ]; then
               rm -rf /tmp/keystore-artifact /tmp/keystore-artifact.zip
-              ZIP_URL=$(curl -sS -I \
+              ZIP_URL=$(curl -sS -D - -o /dev/null \
                 -H "Authorization: Bearer ${GH_TOKEN}" \
                 -H "Accept: application/vnd.github+json" \
                 "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}/zip" \
-                | awk 'BEGIN{IGNORECASE=1} /^location:/ {gsub(/\r/,"",$2); print $2; exit}' || true)
+                | tr -d '\r' \
+                | grep -i '^location:' \
+                | head -n 1 \
+                | sed -E 's/^[Ll][Oo][Cc][Aa][Tt][Ii][Oo][Nn]:[[:space:]]*//' || true)
 
               if [ -n "${ZIP_URL:-}" ] && curl -fsSL "$ZIP_URL" -o /tmp/keystore-artifact.zip 2>/dev/null; then
                 unzip -o -q /tmp/keystore-artifact.zip -d /tmp/keystore-artifact || true
