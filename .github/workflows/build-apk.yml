@@ -171,7 +171,8 @@ jobs:
           chmod +x gradlew
           ./gradlew :app:assembleDebug
 
-      - name: Verify APK signature & update compatibility
+      - name: Verify APK signature & prepare versioned APK
+        id: verify-apk
         run: |
           set -euo pipefail
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
@@ -180,9 +181,25 @@ jobs:
 
           "$APKSIGNER" verify --print-certs "$APK_PATH"
           BADGING=$("$AAPT2" dump badging "$APK_PATH" | head -n 1)
+          VER_CODE=$(printf '%s\n' "$BADGING" | sed -nE "s/.*versionCode='([^']+)'.*/\1/p")
+          VER_NAME=$(printf '%s\n' "$BADGING" | sed -nE "s/.*versionName='([^']+)'.*/\1/p")
+          VER_CODE="${VER_CODE:-unknown}"
+          VER_NAME="${VER_NAME:-unknown}"
+
+          APK_FILENAME="FocusBlock-v${VER_NAME}-vc${VER_CODE}.apk"
+          ARTIFACT_NAME="FocusBlock-v${VER_NAME}"
+          STAGED_APK="/tmp/staged-apk/${APK_FILENAME}"
+          rm -rf /tmp/staged-apk
+          mkdir -p /tmp/staged-apk
+          cp "$APK_PATH" "$STAGED_APK"
+
+          echo "apk_filename=${APK_FILENAME}" >> "$GITHUB_OUTPUT"
+          echo "artifact_name=${ARTIFACT_NAME}" >> "$GITHUB_OUTPUT"
+          echo "staged_apk=${STAGED_APK}" >> "$GITHUB_OUTPUT"
 
           {
             echo "## FocusBlock APK Build Summary"
+            echo "- **Artifact / File**: \`${ARTIFACT_NAME}\` → \`${APK_FILENAME}\`"
             echo "- **Package**: \`$BADGING\`"
             echo "- **Signing Key Source**: \`${{ steps.prepare-keystore.outputs.source }}\`"
             echo "- **Certificate SHA-256**: \`${{ steps.prepare-keystore.outputs.sha256 }}\`"
@@ -197,6 +214,6 @@ jobs:
       - name: Upload FocusBlock APK
         uses: actions/upload-artifact@v4
         with:
-          name: FocusBlock-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: ${{ steps.verify-apk.outputs.artifact_name }}
+          path: ${{ steps.verify-apk.outputs.staged_apk }}
           retention-days: 30
