@@ -17,6 +17,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <!-- Optional status & alarm notification on Android 13+ (requested at runtime) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Self-hosted APK update installer prompt (Android 8.0+ verified via canRequestPackageInstalls) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Earphone Alarm: vibration, exact scheduling, lock-screen alert, and reboot persistence -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
@@ -182,6 +184,31 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/focus_status_widget_info" />
+        </receiver>
+
+        <!-- App Update: FileProvider scoped to app-private external Downloads directory -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
+        <!-- App Update: Handles notification click to start DownloadManager APK download -->
+        <receiver
+            android:name=".update.AppUpdateActionReceiver"
+            android:exported="false" />
+
+        <!-- App Update: Receives DownloadManager completion to verify SHA-256 and open package installer -->
+        <receiver
+            android:name=".update.AppUpdateDownloadReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.DOWNLOAD_COMPLETE" />
+            </intent-filter>
         </receiver>
     </application>
 

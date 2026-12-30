@@ -434,9 +434,11 @@ class FocusBlockingRobolectricTest {
     @Test(timeout = 15_000)
     fun databaseUpgrade_v1ToV4_and_v3ToV4_preserveAllManualUserSettings() = runBlocking {
         // 1) Simulate an existing v3 installation upgrading in-place to v4
+        app.stopBackgroundPreservationForTesting()
         AppDatabase.resetForTesting()
         val dbFile = app.getDatabasePath("focus_block.db")
         dbFile.parentFile?.mkdirs()
+        app.deleteDatabase("focus_block.db")
         if (dbFile.exists()) dbFile.delete()
 
         android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(dbFile, null).use { sqlite ->

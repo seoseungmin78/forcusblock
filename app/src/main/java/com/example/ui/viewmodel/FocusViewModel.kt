@@ -46,7 +46,15 @@ import com.example.service.PomodoroTransitionKind
 import com.example.service.RankedWebsiteItem
 import com.example.service.SmartAppCategorizer
 import com.example.service.WebsitePresetBundle
+import com.example.BuildConfig
 import com.example.service.WebsiteRuleEvaluator
+import com.example.update.AppUpdateCheckResult
+import com.example.update.AppUpdateDownloadResult
+import com.example.update.AppUpdateInstallResult
+import com.example.update.AppUpdateManager
+import com.example.update.AppUpdatePreferences
+import com.example.update.AppUpdateUiState
+import com.example.update.AppUpdateValidator
 import com.example.widget.FocusStatusWidgetProvider
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -279,6 +287,21 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     private var stopwatchBaseElapsedMs: Long = 0L
     private var stopwatchStartedAtRealtimeMs: Long = 0L
 
+    private val updatePrefs = AppUpdatePreferences(app)
+    private val _appUpdateState = MutableStateFlow(
+        AppUpdateUiState(
+            metadataUrl = updatePrefs.metadataUrl,
+            currentVersionCode = BuildConfig.VERSION_CODE,
+            currentVersionName = BuildConfig.VERSION_NAME,
+            isDownloading = AppUpdateManager.isDownloadCurrentlyActive(app),
+            pendingVerifiedApkPath = updatePrefs.pendingVerifiedApkPath.ifBlank { null },
+            canInstallPackages = AppUpdateManager.canInstallPackages(app),
+            hasNotificationPermission = AppUpdateManager.hasNotificationPermission(app)
+        )
+    )
+    val appUpdateState: StateFlow<AppUpdateUiState> = _appUpdateState.asStateFlow()
+    private var updateCheckJob: Job? = null
+
     private val extrasFlow = combine(
         repository.homeFolders,
         repository.pomodoroState,
@@ -309,10 +332,31 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     init {
         startClockTicker()
         observeEngineStates()
+        observeAppUpdateEvents()
         seedEssentialAllowlistIfNeeded()
         loadInstalledApps()
         refreshSystemStatusAndUsage()
         syncGuardServiceState()
+    }
+
+    private fun observeAppUpdateEvents() {
+        viewModelScope.launch {
+            AppUpdateManager.events.collect { evt ->
+                val cur = _appUpdateState.value
+                _appUpdateState.value = cur.copy(
+                    isDownloading = evt.isDownloading,
+                    pendingVerifiedApkPath = evt.pendingVerifiedApkPath
+                        ?: updatePrefs.pendingVerifiedApkPath.ifBlank { null },
+                    canInstallPackages = AppUpdateManager.canInstallPackages(app),
+                    hasNotificationPermission = AppUpdateManager.hasNotificationPermission(app),
+                    showInstallPermissionDialog = evt.requiresInstallPermission || cur.showInstallPermissionDialog,
+                    statusMessage = evt.message ?: cur.statusMessage
+                )
+                if (!evt.message.isNullOrBlank()) {
+                    snackbarMessage.value = evt.message
+                }
+            }
+        }
     }
 
     private fun observeEngineStates() {
@@ -1290,6 +1334,183 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
 
     fun showSnackbarMessage(message: String) {
         snackbarMessage.value = message
+    }
+
+    // ─── App Update (HTTPS latest.json -> Notification -> DownloadManager -> FileProvider Install) ───
+
+    fun onAppForegroundedForUpdateCheck() {
+        val canInstall = AppUpdateManager.canInstallPackages(app)
+        val hasNotif = AppUpdateManager.hasNotificationPermission(app)
+        val pendingPath = updatePrefs.pendingVerifiedApkPath.ifBlank { null }
+        val wasWaitingForInstallPerm = _appUpdateState.value.showInstallPermissionDialog
+
+        _appUpdateState.value = _appUpdateState.value.copy(
+            metadataUrl = updatePrefs.metadataUrl,
+            isDownloading = AppUpdateManager.isDownloadCurrentlyActive(app),
+            pendingVerifiedApkPath = pendingPath,
+            canInstallPackages = canInstall,
+            hasNotificationPermission = hasNotif,
+            showInstallPermissionDialog = if (canInstall) false else _appUpdateState.value.showInstallPermissionDialog
+        )
+
+        // If user just returned from Settings after allowing unknown app sources, resume pending APK install
+        if (wasWaitingForInstallPerm && canInstall && !pendingPath.isNullOrBlank()) {
+            installPendingVerifiedApk()
+            return
+        }
+
+        val configuredUrl = updatePrefs.metadataUrl
+        if (configuredUrl.isBlank()) return
+        val elapsed = System.currentTimeMillis() - updatePrefs.lastCheckedAtMillis
+        if (elapsed < AppUpdateManager.AUTO_CHECK_COOLDOWN_MS) return
+
+        triggerUpdateCheck(forceNotify = false, showUpToDateToast = false)
+    }
+
+    fun saveUpdateMetadataUrl(rawUrl: String) {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) {
+            updatePrefs.metadataUrl = ""
+            _appUpdateState.value = _appUpdateState.value.copy(
+                metadataUrl = "",
+                availableUpdate = null,
+                statusMessage = "업데이트 확인 URL이 비워졌습니다."
+            )
+            snackbarMessage.value = "업데이트 확인 URL을 초기화했습니다."
+            return
+        }
+        if (!AppUpdateValidator.isValidHttpsUrl(trimmed)) {
+            val msg = "보안을 위해 https:// 로 시작하는 유효한 URL만 저장할 수 있습니다."
+            _appUpdateState.value = _appUpdateState.value.copy(statusMessage = msg)
+            snackbarMessage.value = msg
+            return
+        }
+        updatePrefs.metadataUrl = trimmed
+        _appUpdateState.value = _appUpdateState.value.copy(
+            metadataUrl = trimmed,
+            statusMessage = "HTTPS 업데이트 URL이 저장되었습니다."
+        )
+        snackbarMessage.value = "업데이트 메타데이터 URL을 저장했습니다."
+    }
+
+    fun checkForAppUpdateManually() {
+        val url = updatePrefs.metadataUrl
+        if (url.isBlank()) {
+            val msg = "먼저 HTTPS 형식의 latest.json 주소를 입력하고 저장해 주세요."
+            _appUpdateState.value = _appUpdateState.value.copy(statusMessage = msg)
+            snackbarMessage.value = msg
+            return
+        }
+        triggerUpdateCheck(forceNotify = true, showUpToDateToast = true)
+    }
+
+    private fun triggerUpdateCheck(forceNotify: Boolean, showUpToDateToast: Boolean) {
+        if (updateCheckJob?.isActive == true) return
+        updateCheckJob = viewModelScope.launch {
+            _appUpdateState.value = _appUpdateState.value.copy(
+                isChecking = true,
+                statusMessage = "새 버전 정보를 확인하는 중..."
+            )
+            val result = AppUpdateManager.checkForUpdate(
+                context = app,
+                currentVersionCode = BuildConfig.VERSION_CODE,
+                forceNotify = forceNotify
+            )
+            when (result) {
+                is AppUpdateCheckResult.UpdateAvailable -> {
+                    val msg = "새 버전 v${result.metadata.versionName} (빌드 ${result.metadata.versionCode})이 있습니다."
+                    _appUpdateState.value = _appUpdateState.value.copy(
+                        isChecking = false,
+                        availableUpdate = result.metadata,
+                        statusMessage = msg
+                    )
+                    if (showUpToDateToast) snackbarMessage.value = msg
+                }
+                is AppUpdateCheckResult.UpToDate -> {
+                    val msg = "현재 최신 버전(v${BuildConfig.VERSION_NAME})을 사용 중입니다."
+                    _appUpdateState.value = _appUpdateState.value.copy(
+                        isChecking = false,
+                        availableUpdate = null,
+                        pendingVerifiedApkPath = null,
+                        statusMessage = msg
+                    )
+                    if (showUpToDateToast) snackbarMessage.value = msg
+                }
+                AppUpdateCheckResult.NotConfigured -> {
+                    _appUpdateState.value = _appUpdateState.value.copy(isChecking = false)
+                }
+                is AppUpdateCheckResult.Error -> {
+                    _appUpdateState.value = _appUpdateState.value.copy(
+                        isChecking = false,
+                        statusMessage = "확인 실패: ${result.message}"
+                    )
+                    if (showUpToDateToast) snackbarMessage.value = result.message
+                }
+            }
+        }
+    }
+
+    fun startAppUpdateDownload() {
+        val metadata = _appUpdateState.value.availableUpdate ?: return
+        when (val res = AppUpdateManager.startApkDownload(app, metadata)) {
+            is AppUpdateDownloadResult.Started -> {
+                val msg = "v${metadata.versionName} APK 다운로드를 시작했습니다."
+                _appUpdateState.value = _appUpdateState.value.copy(
+                    isDownloading = true,
+                    statusMessage = msg
+                )
+                snackbarMessage.value = msg
+            }
+            is AppUpdateDownloadResult.AlreadyInProgress -> {
+                val msg = "이미 다운로드가 진행 중입니다. 알림바에서 진행률을 확인해 주세요."
+                _appUpdateState.value = _appUpdateState.value.copy(
+                    isDownloading = true,
+                    statusMessage = msg
+                )
+                snackbarMessage.value = msg
+            }
+            is AppUpdateDownloadResult.InvalidUrl -> {
+                _appUpdateState.value = _appUpdateState.value.copy(statusMessage = res.message)
+                snackbarMessage.value = res.message
+            }
+            is AppUpdateDownloadResult.Failed -> {
+                _appUpdateState.value = _appUpdateState.value.copy(
+                    isDownloading = false,
+                    statusMessage = res.message
+                )
+                snackbarMessage.value = res.message
+            }
+        }
+    }
+
+    fun installPendingVerifiedApk() {
+        when (val res = AppUpdateManager.launchPendingVerifiedApk(app)) {
+            is AppUpdateInstallResult.LaunchedInstaller -> {
+                _appUpdateState.value = _appUpdateState.value.copy(
+                    showInstallPermissionDialog = false,
+                    statusMessage = "시스템 패키지 설치 화면을 열었습니다."
+                )
+            }
+            is AppUpdateInstallResult.PermissionRequired -> {
+                _appUpdateState.value = _appUpdateState.value.copy(
+                    canInstallPackages = false,
+                    showInstallPermissionDialog = true,
+                    statusMessage = "'알 수 없는 앱 설치' 권한 허용이 필요합니다."
+                )
+            }
+            is AppUpdateInstallResult.Failed -> {
+                _appUpdateState.value = _appUpdateState.value.copy(
+                    pendingVerifiedApkPath = null,
+                    statusMessage = res.message
+                )
+                snackbarMessage.value = res.message
+            }
+            else -> Unit
+        }
+    }
+
+    fun dismissInstallPermissionDialog() {
+        _appUpdateState.value = _appUpdateState.value.copy(showInstallPermissionDialog = false)
     }
 
     private fun buildWeeklyCounts(

@@ -68,6 +68,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.service.FocusQuickTileService
 import com.example.ui.components.AppThemeSheet
+import com.example.ui.components.InstallPermissionRequiredDialog
 import com.example.ui.components.PermissionSetupDialog
 import com.example.ui.screens.AlarmEditorScreen
 import com.example.ui.screens.EarphoneAlarmsScreen
@@ -80,6 +81,7 @@ import com.example.ui.screens.WebsitesScreen
 import com.example.ui.theme.FocusBlockTheme
 import com.example.ui.theme.resolveDarkTheme
 import com.example.ui.viewmodel.FocusViewModel
+import com.example.update.AppUpdateManager
 
 const val ROUTE_FOCUS_HOME = "focus_home"
 const val ROUTE_HOME = "home"
@@ -122,6 +124,7 @@ private fun FocusBlockAppShell(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val stopwatchState by viewModel.stopwatchState.collectAsStateWithLifecycle()
+    val appUpdateState by viewModel.appUpdateState.collectAsStateWithLifecycle()
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: ROUTE_HOME
@@ -133,8 +136,12 @@ private fun FocusBlockAppShell(
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) {
+    ) { granted ->
         viewModel.refreshSystemStatusAndUsage()
+        viewModel.onAppForegroundedForUpdateCheck()
+        if (!granted) {
+            viewModel.showSnackbarMessage("알림 권한이 거부되어 새 버전 알림이 표시되지 않을 수 있습니다.")
+        }
     }
 
     val vpnPermissionLauncher = rememberLauncherForActivityResult(
@@ -143,11 +150,12 @@ private fun FocusBlockAppShell(
         viewModel.onVpnConsentResult(result.resultCode == Activity.RESULT_OK)
     }
 
-    // Refresh live Accessibility / UsageStats / Overlay / VPN status whenever returning from Settings
+    // Refresh live Accessibility / UsageStats / Overlay / VPN status & check app update on foreground resume
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refreshSystemStatusAndUsage()
+                viewModel.onAppForegroundedForUpdateCheck()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -387,6 +395,32 @@ private fun FocusBlockAppShell(
             onOpenAppDetailsSettings = openAppDetailsSettings,
             onTestOverlayNow = viewModel::runLiveOverlaySelfTest,
             onDismiss = viewModel::dismissPermissionDialog
+        )
+    }
+
+    val openUnknownSourcesSettings = {
+        val opened = runCatching {
+            context.startActivity(AppUpdateManager.createUnknownSourcesSettingsIntent(context))
+        }.isSuccess
+        if (!opened) {
+            runCatching {
+                context.startActivity(
+                    Intent(Settings.ACTION_SECURITY_SETTINGS).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                    }
+                )
+            }
+        }
+        Unit
+    }
+
+    if (appUpdateState.showInstallPermissionDialog) {
+        InstallPermissionRequiredDialog(
+            onOpenSettings = {
+                viewModel.dismissInstallPermissionDialog()
+                openUnknownSourcesSettings()
+            },
+            onDismiss = viewModel::dismissInstallPermissionDialog
         )
     }
 
@@ -638,7 +672,14 @@ private fun FocusBlockAppShell(
                                 appsProvider = viewModel.appsProvider,
                                 onRefreshUsage = viewModel::refreshSystemStatusAndUsage,
                                 onOpenUsageAccessSettings = openUsageAccessSettings,
-                                onPreviewShield = previewShield
+                                onPreviewShield = previewShield,
+                                appUpdateState = appUpdateState,
+                                onSaveUpdateMetadataUrl = viewModel::saveUpdateMetadataUrl,
+                                onCheckAppUpdateNow = viewModel::checkForAppUpdateManually,
+                                onStartAppUpdateDownload = viewModel::startAppUpdateDownload,
+                                onInstallPendingApk = viewModel::installPendingVerifiedApk,
+                                onRequestNotificationPermission = requestNotifications,
+                                onOpenUnknownSourcesSettings = openUnknownSourcesSettings
                             )
                         }
                     }

@@ -48,9 +48,11 @@ import com.example.R
 import com.example.data.repository.InstalledAppsProvider
 import com.example.service.FocusRuleEvaluator
 import com.example.ui.components.AppIconView
+import com.example.ui.components.AppUpdateCard
 import com.example.ui.components.WeeklyBlocksBarChart
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.viewmodel.FocusUiState
+import com.example.update.AppUpdateUiState
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -62,6 +64,13 @@ fun InsightsScreen(
     onRefreshUsage: () -> Unit,
     onOpenUsageAccessSettings: () -> Unit,
     onPreviewShield: () -> Unit,
+    appUpdateState: AppUpdateUiState = AppUpdateUiState(),
+    onSaveUpdateMetadataUrl: (String) -> Unit = {},
+    onCheckAppUpdateNow: () -> Unit = {},
+    onStartAppUpdateDownload: () -> Unit = {},
+    onInstallPendingApk: () -> Unit = {},
+    onRequestNotificationPermission: () -> Unit = {},
+    onOpenUnknownSourcesSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val timeFormatter = remember { SimpleDateFormat("MM/dd HH:mm", Locale.KOREA) }
@@ -394,6 +403,18 @@ fun InsightsScreen(
                         }
                     }
                 }
+            }
+
+            item {
+                AppUpdateCard(
+                    updateState = appUpdateState,
+                    onSaveMetadataUrl = onSaveUpdateMetadataUrl,
+                    onCheckNow = onCheckAppUpdateNow,
+                    onStartDownload = onStartAppUpdateDownload,
+                    onInstallPendingApk = onInstallPendingApk,
+                    onRequestNotificationPermission = onRequestNotificationPermission,
+                    onOpenUnknownSourcesSettings = onOpenUnknownSourcesSettings
+                )
             }
 
             item { Spacer(modifier = Modifier.height(12.dp)) }

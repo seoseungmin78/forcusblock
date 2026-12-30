@@ -12,6 +12,7 @@ import com.example.service.FocusSettingsBackupManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -45,11 +46,21 @@ class FocusBlockApp : Application() {
         usageStatsProvider = UsageStatsProvider(this, appsProvider)
         notificationHelper = FocusNotificationHelper(this)
         notificationHelper.ensureChannel()
+        com.example.update.AppUpdateManager.ensureUpdateChannel(this)
         enforcementEngine = BlockEnforcementEngine(this)
         contextTriggerManager = com.example.service.FocusContextTriggerManager(this)
         contextTriggerManager.start()
 
         startAutomaticSettingsPreservation()
+    }
+
+    override fun onTerminate() {
+        super.onTerminate()
+        stopBackgroundPreservationForTesting()
+    }
+
+    internal fun stopBackgroundPreservationForTesting() {
+        appScope.coroutineContext[kotlinx.coroutines.Job]?.cancelChildren()
     }
 
     /**
