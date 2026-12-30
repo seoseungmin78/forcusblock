@@ -102,4 +102,23 @@ interface FocusDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveWebsiteGuardConfig(config: WebsiteGuardConfigEntity)
+
+    // Earphone Alarms
+    @Query("SELECT * FROM earphone_alarms ORDER BY hour ASC, minute ASC, id ASC")
+    fun observeEarphoneAlarms(): Flow<List<EarphoneAlarmEntity>>
+
+    @Query("SELECT * FROM earphone_alarms WHERE isEnabled = 1 ORDER BY hour ASC, minute ASC")
+    suspend fun getEnabledEarphoneAlarms(): List<EarphoneAlarmEntity>
+
+    @Query("SELECT * FROM earphone_alarms WHERE id = :id LIMIT 1")
+    suspend fun getEarphoneAlarmById(id: Long): EarphoneAlarmEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertEarphoneAlarm(alarm: EarphoneAlarmEntity): Long
+
+    @Query("UPDATE earphone_alarms SET isEnabled = :enabled WHERE id = :id")
+    suspend fun setEarphoneAlarmEnabled(id: Long, enabled: Boolean)
+
+    @Query("DELETE FROM earphone_alarms WHERE id = :id")
+    suspend fun deleteEarphoneAlarmById(id: Long)
 }

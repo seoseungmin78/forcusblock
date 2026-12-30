@@ -4,6 +4,7 @@ import com.example.data.local.AppListMode
 import com.example.data.local.BlockEventEntity
 import com.example.data.local.BlockProfileEntity
 import com.example.data.local.BlockedWebsiteEntity
+import com.example.data.local.EarphoneAlarmEntity
 import com.example.data.local.FocusDao
 import com.example.data.local.GlobalAllowlistEntity
 import com.example.data.local.QuickBlockStateEntity
@@ -35,6 +36,8 @@ class FocusRepository(private val dao: FocusDao) {
 
     val websiteGuardConfig: Flow<WebsiteGuardConfigEntity> =
         dao.observeWebsiteGuardConfig().map { it ?: WebsiteGuardConfigEntity() }
+
+    val earphoneAlarms: Flow<List<EarphoneAlarmEntity>> = dao.observeEarphoneAlarms()
 
     fun observeLastSevenDaysEvents(): Flow<List<BlockEventEntity>> {
         val cal = Calendar.getInstance().apply {
@@ -245,5 +248,22 @@ class FocusRepository(private val dao: FocusDao) {
 
     suspend fun clearAllBlockedWebsites() {
         dao.clearAllBlockedWebsites()
+    }
+
+    suspend fun getEnabledEarphoneAlarms(): List<EarphoneAlarmEntity> =
+        dao.getEnabledEarphoneAlarms()
+
+    suspend fun getEarphoneAlarmById(id: Long): EarphoneAlarmEntity? =
+        dao.getEarphoneAlarmById(id)
+
+    suspend fun upsertEarphoneAlarm(alarm: EarphoneAlarmEntity): Long =
+        dao.upsertEarphoneAlarm(alarm)
+
+    suspend fun setEarphoneAlarmEnabled(id: Long, enabled: Boolean) {
+        dao.setEarphoneAlarmEnabled(id, enabled)
+    }
+
+    suspend fun deleteEarphoneAlarm(id: Long) {
+        dao.deleteEarphoneAlarmById(id)
     }
 }

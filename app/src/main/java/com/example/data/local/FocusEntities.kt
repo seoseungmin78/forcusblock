@@ -152,3 +152,54 @@ data class WebsiteGuardConfigEntity(
     val blockBypassApps: Boolean = true,
     val blockBrowserUrlBar: Boolean = true
 )
+
+enum class AlarmVibrationPattern(val displayName: String) {
+    DEFAULT("기본"),
+    HEARTBEAT("심장박동"),
+    RAPID("빠른 연속"),
+    WAVE("부드러운 파동"),
+    LONG("길게 울림");
+
+    companion object {
+        fun fromStored(value: String): AlarmVibrationPattern =
+            entries.firstOrNull { it.name == value } ?: DEFAULT
+    }
+}
+
+@Entity(tableName = "earphone_alarms")
+data class EarphoneAlarmEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val label: String = "",
+    val hour: Int = 7,
+    val minute: Int = 30,
+    val daysOfWeekCsv: String = "",
+    val isEnabled: Boolean = true,
+    val earphoneOnly: Boolean = true,
+    val ringInSilentOrVibrate: Boolean = false,
+    val vibrateWhenSoundSuppressed: Boolean = true,
+    val soundUri: String = "",
+    val soundTitle: String = "",
+    val volumePercent: Int = 80,
+    val vibrationEnabled: Boolean = true,
+    val vibrationIntensity: Int = 3,
+    val vibrationPattern: String = AlarmVibrationPattern.DEFAULT.name,
+    val snoozeMinutes: Int = 5,
+    val createdAt: Long = System.currentTimeMillis()
+) {
+    /** ISO-style days: 1 = Mon .. 7 = Sun. Empty means one-shot alarm. */
+    val repeatDays: Set<Int>
+        get() = daysOfWeekCsv
+            .split(",")
+            .mapNotNull { it.trim().toIntOrNull() }
+            .filter { it in 1..7 }
+            .toSet()
+
+    val parsedVibrationPattern: AlarmVibrationPattern
+        get() = AlarmVibrationPattern.fromStored(vibrationPattern)
+
+    val clampedVolumePercent: Int
+        get() = volumePercent.coerceIn(0, 100)
+
+    val clampedVibrationIntensity: Int
+        get() = vibrationIntensity.coerceIn(1, 4)
+}

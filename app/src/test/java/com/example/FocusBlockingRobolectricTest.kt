@@ -378,4 +378,284 @@ class FocusBlockingRobolectricTest {
         assertFalse("FocusLauncherActivity must remain active and not finish on launch", controller.get().isFinishing)
         controller.pause().stop().destroy()
     }
+
+    @Test(timeout = 15_000)
+    fun earphoneAlarm_roomCrudAndScheduler_workOnApi36() = runBlocking {
+        val alarm = com.example.data.local.EarphoneAlarmEntity(
+            label = "독서실 이어폰 알람",
+            hour = 6,
+            minute = 45,
+            daysOfWeekCsv = "1,2,3,4,5",
+            isEnabled = true,
+            earphoneOnly = true,
+            ringInSilentOrVibrate = true,
+            vibrateWhenSoundSuppressed = true,
+            soundTitle = "기본 알람음",
+            volumePercent = 75,
+            vibrationEnabled = true,
+            vibrationIntensity = 3,
+            vibrationPattern = com.example.data.local.AlarmVibrationPattern.HEARTBEAT.name,
+            snoozeMinutes = 5
+        )
+        val savedId = app.repository.upsertEarphoneAlarm(alarm)
+        assertTrue("Inserted alarm id must be positive", savedId > 0L)
+
+        val stored = app.repository.getEarphoneAlarmById(savedId)
+        assertEquals("독서실 이어폰 알람", stored?.label)
+        assertEquals(75, stored?.volumePercent)
+        assertTrue(stored?.earphoneOnly == true)
+
+        val triggerAt = com.example.service.EarphoneAlarmScheduler.scheduleAlarm(app, stored!!)
+        assertTrue("Scheduled trigger must be in the future", (triggerAt ?: 0L) > System.currentTimeMillis())
+
+        app.repository.setEarphoneAlarmEnabled(savedId, false)
+        assertEquals(false, app.repository.getEarphoneAlarmById(savedId)?.isEnabled)
+
+        com.example.service.EarphoneAlarmScheduler.cancelAlarm(app, savedId)
+        app.repository.deleteEarphoneAlarm(savedId)
+        assertEquals(null, app.repository.getEarphoneAlarmById(savedId))
+    }
+
+    @Test(timeout = 15_000)
+    fun alarmRingingActivity_launchesCleanlyInPreviewModeOnApi36() {
+        val intent = android.content.Intent(app, AlarmRingingActivity::class.java).apply {
+            putExtra(AlarmRingingActivity.EXTRA_PREVIEW_MODE, true)
+        }
+        val controller = Robolectric.buildActivity(AlarmRingingActivity::class.java, intent)
+            .create()
+            .start()
+            .resume()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertFalse("AlarmRingingActivity must stay open in preview mode", controller.get().isFinishing)
+        controller.pause().stop().destroy()
+    }
+
+    @Test(timeout = 15_000)
+    fun databaseUpgrade_v1ToV4_and_v3ToV4_preserveAllManualUserSettings() = runBlocking {
+        // 1) Simulate an existing v3 installation upgrading in-place to v4
+        AppDatabase.resetForTesting()
+        val dbFile = app.getDatabasePath("focus_block.db")
+        dbFile.parentFile?.mkdirs()
+        if (dbFile.exists()) dbFile.delete()
+
+        android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(dbFile, null).use { sqlite ->
+            sqlite.execSQL(
+                """
+                CREATE TABLE block_profiles (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    name TEXT NOT NULL,
+                    triggerType TEXT NOT NULL,
+                    listMode TEXT NOT NULL,
+                    isEnabled INTEGER NOT NULL,
+                    packageNamesCsv TEXT NOT NULL,
+                    daysOfWeekCsv TEXT NOT NULL,
+                    startHour INTEGER NOT NULL,
+                    startMinute INTEGER NOT NULL,
+                    endHour INTEGER NOT NULL,
+                    endMinute INTEGER NOT NULL,
+                    dailyLimitMinutes INTEGER NOT NULL,
+                    createdAt INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            sqlite.execSQL(
+                """
+                CREATE TABLE quick_block_state (
+                    id INTEGER NOT NULL PRIMARY KEY,
+                    isActive INTEGER NOT NULL,
+                    endTimeMillis INTEGER NOT NULL,
+                    totalDurationMillis INTEGER NOT NULL,
+                    selectedPackagesCsv TEXT NOT NULL,
+                    listMode TEXT NOT NULL
+                )
+                """.trimIndent()
+            )
+            sqlite.execSQL(
+                """
+                CREATE TABLE global_allowlist (
+                    id INTEGER NOT NULL PRIMARY KEY,
+                    allowedPackagesCsv TEXT NOT NULL,
+                    defaultsInitialized INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            sqlite.execSQL(
+                """
+                CREATE TABLE strict_mode_state (
+                    id INTEGER NOT NULL PRIMARY KEY,
+                    isActive INTEGER NOT NULL,
+                    endTimeMillis INTEGER NOT NULL,
+                    totalDurationMillis INTEGER NOT NULL,
+                    lockProfiles INTEGER NOT NULL,
+                    lockQuickBlock INTEGER NOT NULL,
+                    enforceMindfulPause INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            sqlite.execSQL(
+                """
+                CREATE TABLE block_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    packageName TEXT NOT NULL,
+                    appName TEXT NOT NULL,
+                    ruleName TEXT NOT NULL,
+                    timestamp INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            sqlite.execSQL(
+                """
+                CREATE TABLE blocked_websites (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    pattern TEXT NOT NULL,
+                    ruleType TEXT NOT NULL,
+                    label TEXT NOT NULL,
+                    isEnabled INTEGER NOT NULL,
+                    createdAt INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            sqlite.execSQL(
+                """
+                CREATE TABLE website_guard_config (
+                    id INTEGER NOT NULL PRIMARY KEY,
+                    isEnabled INTEGER NOT NULL,
+                    blockDohResolvers INTEGER NOT NULL,
+                    blockBypassApps INTEGER NOT NULL,
+                    blockBrowserUrlBar INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+
+            sqlite.execSQL(
+                """
+                INSERT INTO block_profiles VALUES
+                (7, '내 수동 야간집중', 'SCHEDULE', 'ALLOWLIST', 1, 'com.kakao.talk,com.nhn.android.search', '1,2,3,4,5', 22, 0, 7, 0, 30, 1700000000000)
+                """.trimIndent()
+            )
+            sqlite.execSQL(
+                """
+                INSERT INTO quick_block_state VALUES
+                (1, 0, 0, 0, 'com.google.android.youtube,com.instagram.android', 'BLOCKLIST')
+                """.trimIndent()
+            )
+            sqlite.execSQL(
+                """
+                INSERT INTO global_allowlist VALUES (1, 'com.custom.phone', 1)
+                """.trimIndent()
+            )
+            sqlite.execSQL(
+                """
+                INSERT INTO blocked_websites VALUES (11, 'dcinside.com', 'DOMAIN', '디시인사이드', 1, 1700000000000)
+                """.trimIndent()
+            )
+            sqlite.execSQL(
+                """
+                INSERT INTO website_guard_config VALUES (1, 1, 1, 1, 1)
+                """.trimIndent()
+            )
+            sqlite.version = 3
+        }
+
+        val upgradedDb = AppDatabase.getInstance(app)
+        val repo = com.example.data.repository.FocusRepository(upgradedDb.focusDao())
+
+        val profiles = repo.getEnabledProfiles()
+        assertEquals(1, profiles.size)
+        assertEquals("내 수동 야간집중", profiles.first().name)
+        assertEquals(AppListMode.ALLOWLIST, profiles.first().parsedListMode)
+
+        val quick = repo.getQuickBlockStateSnapshot()
+        assertEquals(setOf("com.google.android.youtube", "com.instagram.android"), quick.selectedPackages)
+
+        // Seeding defaults on update must NEVER overwrite user's manual allowlist
+        repo.seedGlobalAllowlistDefaultsIfNeeded(setOf("com.android.settings", "com.android.dialer"))
+        val allowlist = repo.getGlobalAllowlistSnapshot()
+        assertEquals(setOf("com.custom.phone"), allowlist.allowedPackages)
+
+        val websites = repo.getEnabledBlockedWebsites()
+        assertEquals(1, websites.size)
+        assertEquals("dcinside.com", websites.first().pattern)
+        assertTrue(repo.getWebsiteGuardConfigSnapshot().isEnabled)
+
+        // New v4 table must be immediately usable
+        val alarmId = repo.upsertEarphoneAlarm(com.example.data.local.EarphoneAlarmEntity(label = "업데이트 후 알람"))
+        assertTrue(alarmId > 0L)
+
+        // 2) Also verify v1 -> v2 -> v3 -> v4 chained lossless migration
+        AppDatabase.resetForTesting()
+        if (dbFile.exists()) dbFile.delete()
+        android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(dbFile, null).use { sqlite ->
+            sqlite.execSQL(
+                """
+                CREATE TABLE block_profiles (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    name TEXT NOT NULL,
+                    triggerType TEXT NOT NULL,
+                    isEnabled INTEGER NOT NULL,
+                    packageNamesCsv TEXT NOT NULL,
+                    daysOfWeekCsv TEXT NOT NULL,
+                    startHour INTEGER NOT NULL,
+                    startMinute INTEGER NOT NULL,
+                    endHour INTEGER NOT NULL,
+                    endMinute INTEGER NOT NULL,
+                    dailyLimitMinutes INTEGER NOT NULL,
+                    createdAt INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            sqlite.execSQL(
+                """
+                CREATE TABLE quick_block_state (
+                    id INTEGER NOT NULL PRIMARY KEY,
+                    isActive INTEGER NOT NULL,
+                    endTimeMillis INTEGER NOT NULL,
+                    totalDurationMillis INTEGER NOT NULL,
+                    selectedPackagesCsv TEXT NOT NULL
+                )
+                """.trimIndent()
+            )
+            sqlite.execSQL(
+                """
+                CREATE TABLE strict_mode_state (
+                    id INTEGER NOT NULL PRIMARY KEY,
+                    isActive INTEGER NOT NULL,
+                    endTimeMillis INTEGER NOT NULL,
+                    totalDurationMillis INTEGER NOT NULL,
+                    lockProfiles INTEGER NOT NULL,
+                    lockQuickBlock INTEGER NOT NULL,
+                    enforceMindfulPause INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            sqlite.execSQL(
+                """
+                CREATE TABLE block_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    packageName TEXT NOT NULL,
+                    appName TEXT NOT NULL,
+                    ruleName TEXT NOT NULL,
+                    timestamp INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            sqlite.execSQL(
+                """
+                INSERT INTO block_profiles VALUES
+                (3, 'v1 수동 규칙', 'SCHEDULE', 1, 'com.google.android.youtube', '1,2,3,4,5', 9, 0, 18, 0, 30, 1700000000000)
+                """.trimIndent()
+            )
+            sqlite.execSQL(
+                """
+                INSERT INTO quick_block_state VALUES (1, 0, 0, 0, 'com.zhiliaoapp.musically')
+                """.trimIndent()
+            )
+            sqlite.version = 1
+        }
+
+        val v1UpgradedRepo = com.example.data.repository.FocusRepository(AppDatabase.getInstance(app).focusDao())
+        assertEquals("v1 수동 규칙", v1UpgradedRepo.getEnabledProfiles().first().name)
+        assertEquals(setOf("com.zhiliaoapp.musically"), v1UpgradedRepo.getQuickBlockStateSnapshot().selectedPackages)
+    }
 }

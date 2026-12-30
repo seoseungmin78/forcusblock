@@ -11,6 +11,7 @@ import com.example.data.local.AppListMode
 import com.example.data.local.BlockEventEntity
 import com.example.data.local.BlockProfileEntity
 import com.example.data.local.BlockedWebsiteEntity
+import com.example.data.local.EarphoneAlarmEntity
 import com.example.data.local.GlobalAllowlistEntity
 import com.example.data.local.QuickBlockStateEntity
 import com.example.data.local.StrictModeEntity
@@ -19,6 +20,11 @@ import com.example.data.local.WebsiteRuleType
 import com.example.data.repository.AppUsageEntry
 import com.example.data.repository.InstalledAppInfo
 import com.example.data.repository.SystemPermissionStatus
+import com.example.service.AudioDeviceMonitor
+import com.example.service.AudioEnvironmentStatus
+import com.example.service.EarphoneAlarmDecisionEngine
+import com.example.service.EarphoneAlarmRingingService
+import com.example.service.EarphoneAlarmScheduler
 import com.example.service.FocusBlockAccessibilityService
 import com.example.service.FocusDnsVpnService
 import com.example.service.FocusGuardForegroundService
@@ -56,6 +62,9 @@ data class FocusUiState(
     val profiles: List<BlockProfileEntity> = emptyList(),
     val blockedWebsites: List<BlockedWebsiteEntity> = emptyList(),
     val websiteGuardConfig: WebsiteGuardConfigEntity = WebsiteGuardConfigEntity(),
+    val earphoneAlarms: List<EarphoneAlarmEntity> = emptyList(),
+    val audioStatus: AudioEnvironmentStatus = AudioEnvironmentStatus(),
+    val canScheduleExactAlarms: Boolean = true,
     val recentEvents: List<BlockEventEntity> = emptyList(),
     val weeklyBlockCounts: List<DailyBlockCount> = emptyList(),
     val todayUsageList: List<AppUsageEntry> = emptyList(),
@@ -131,6 +140,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     private val todayUsageList = MutableStateFlow<List<AppUsageEntry>>(emptyList())
     private val isLoadingUsage = MutableStateFlow(false)
     private val homeLauncherAliasEnabled = MutableStateFlow(readHomeLauncherAliasEnabled())
+    private val canScheduleExactAlarms = MutableStateFlow(EarphoneAlarmScheduler.canScheduleExactAlarms(app))
     private val showPermissionDialog = MutableStateFlow(!usageStatsProvider.checkPermissionStatus().canBlockReliably)
     private val snackbarMessage = MutableStateFlow<String?>(null)
 
@@ -152,6 +162,15 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         homeLauncherAliasEnabled
     ) { globalAllow, websites, webConfig, lastDomain, homeAlias ->
         WebDataBundle(globalAllow, websites, webConfig, lastDomain, homeAlias)
+    }
+
+    private val alarmDataFlow = combine(
+        repository.earphoneAlarms,
+        AudioDeviceMonitor.observeStatus(app),
+        canScheduleExactAlarms,
+        isLoadingApps
+    ) { alarms, audio, exactPerm, loadingApps ->
+        AlarmDataBundle(alarms, audio, exactPerm, loadingApps)
     }
 
     private val systemDataFlow = combine(
@@ -178,20 +197,23 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         coreDataFlow,
         webDataFlow,
         systemDataFlow,
-        isLoadingApps,
+        alarmDataFlow,
         diagnosticFlow
-    ) { core, web, sys, loadingApps, diag ->
+    ) { core, web, sys, alarmBundle, diag ->
         FocusUiState(
             nowMillis = sys.nowMillis,
             permissionStatus = sys.permissionStatus,
             installedApps = sys.installedApps,
-            isLoadingApps = loadingApps,
+            isLoadingApps = alarmBundle.isLoadingApps,
             quickBlock = core.quick,
             globalAllowlist = web.globalAllowlist,
             strictMode = core.strict,
             profiles = core.profiles,
             blockedWebsites = web.blockedWebsites,
             websiteGuardConfig = web.websiteGuardConfig,
+            earphoneAlarms = alarmBundle.alarms,
+            audioStatus = alarmBundle.audioStatus,
+            canScheduleExactAlarms = alarmBundle.canScheduleExactAlarms,
             recentEvents = core.recentEvents,
             weeklyBlockCounts = buildWeeklyCounts(core.sevenDayEvents, sys.nowMillis),
             todayUsageList = sys.todayUsageList,
@@ -297,6 +319,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshSystemStatusAndUsage() {
         val status = usageStatsProvider.checkPermissionStatus()
         permissionStatus.value = status
+        canScheduleExactAlarms.value = EarphoneAlarmScheduler.canScheduleExactAlarms(app)
         syncGuardServiceState()
         if (status.usageAccessGranted) {
             viewModelScope.launch {
@@ -677,6 +700,58 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // ---- Earphone Alarms Actions ----
+
+    fun saveEarphoneAlarm(alarm: EarphoneAlarmEntity) {
+        viewModelScope.launch {
+            val savedId = repository.upsertEarphoneAlarm(alarm)
+            val persisted = alarm.copy(id = savedId)
+            val triggerAt = EarphoneAlarmScheduler.scheduleAlarm(app, persisted)
+            val timeStr = EarphoneAlarmDecisionEngine.formatFullKoreanTime(persisted.hour, persisted.minute)
+            snackbarMessage.value = if (triggerAt != null) {
+                val countdown = EarphoneAlarmDecisionEngine.formatCountdownUntil(
+                    triggerAt,
+                    System.currentTimeMillis()
+                )
+                "$timeStr 이어폰 알람 저장됨 · $countdown"
+            } else {
+                "$timeStr 이어폰 알람을 저장했습니다."
+            }
+        }
+    }
+
+    fun toggleEarphoneAlarm(alarm: EarphoneAlarmEntity, enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setEarphoneAlarmEnabled(alarm.id, enabled)
+            val updated = alarm.copy(isEnabled = enabled)
+            if (enabled) {
+                val triggerAt = EarphoneAlarmScheduler.scheduleAlarm(app, updated)
+                if (triggerAt != null) {
+                    val countdown = EarphoneAlarmDecisionEngine.formatCountdownUntil(
+                        triggerAt,
+                        System.currentTimeMillis()
+                    )
+                    snackbarMessage.value = "알람 켜짐 · $countdown"
+                }
+            } else {
+                EarphoneAlarmScheduler.cancelAlarm(app, alarm.id)
+                snackbarMessage.value = "알람을 껐습니다."
+            }
+        }
+    }
+
+    fun deleteEarphoneAlarm(alarm: EarphoneAlarmEntity) {
+        viewModelScope.launch {
+            EarphoneAlarmScheduler.cancelAlarm(app, alarm.id)
+            repository.deleteEarphoneAlarm(alarm.id)
+            snackbarMessage.value = "'${alarm.label.ifBlank { "이어폰 알람" }}' 알람을 삭제했습니다."
+        }
+    }
+
+    fun testRingEarphoneAlarm(alarm: EarphoneAlarmEntity) {
+        EarphoneAlarmRingingService.startRinging(app, alarm.id, isSnooze = true)
+    }
+
     fun activateStrictMode(
         durationMillis: Long,
         lockProfiles: Boolean,
@@ -746,6 +821,13 @@ private data class WebDataBundle(
     val websiteGuardConfig: WebsiteGuardConfigEntity,
     val lastBlockedDomain: String?,
     val homeLauncherAliasEnabled: Boolean
+)
+
+private data class AlarmDataBundle(
+    val alarms: List<EarphoneAlarmEntity>,
+    val audioStatus: AudioEnvironmentStatus,
+    val canScheduleExactAlarms: Boolean,
+    val isLoadingApps: Boolean
 )
 
 private data class SystemDataBundle(

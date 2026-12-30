@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
@@ -112,6 +113,9 @@ fun HomeScreen(
     onOpenFocusLauncher: () -> Unit,
     onToggleHomeLauncherAlias: (Boolean) -> Unit,
     onOpenHomeAppSettings: () -> Unit,
+    onOpenStrictMode: () -> Unit,
+    onOpenWebsiteSettings: () -> Unit,
+    onToggleWebsiteGuard: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var selectedMinutes by rememberSaveable { mutableIntStateOf(30) }
@@ -174,7 +178,12 @@ fun HomeScreen(
                         if (uiState.isStrictModeLocked) {
                             Surface(
                                 color = MaterialTheme.colorScheme.tertiaryContainer,
-                                shape = RoundedCornerShape(999.dp)
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable(onClick = onOpenStrictMode)
+                                    .testTag("home_header_strict_badge")
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -329,6 +338,86 @@ fun HomeScreen(
                                 onOpenUsageAccessSettings()
                             }
                     )
+                }
+            }
+
+            // Strict Mode Integrated Card (moved into Home so Earphone Alarm has its own bottom tab)
+            item {
+                Card(
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (uiState.isStrictModeLocked) {
+                            MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f)
+                        } else {
+                            MaterialTheme.colorScheme.surface
+                        }
+                    ),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenStrictMode)
+                        .testTag("home_open_strict_mode_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (uiState.isStrictModeLocked) {
+                                        MaterialTheme.colorScheme.tertiary
+                                    } else {
+                                        MaterialTheme.colorScheme.tertiaryContainer
+                                    }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = null,
+                                tint = if (uiState.isStrictModeLocked) {
+                                    MaterialTheme.colorScheme.onTertiary
+                                } else {
+                                    MaterialTheme.colorScheme.onTertiaryContainer
+                                },
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (uiState.isStrictModeLocked) {
+                                    "엄격 모드 잠금 중 · ${FocusRuleEvaluator.formatDurationHms(uiState.strictModeRemainingMillis)}"
+                                } else {
+                                    "엄격 모드 (중도 해제 잠금)"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (uiState.isStrictModeLocked) {
+                                    "타이머가 끝날 때까지 활성 차단 규칙과 빠른 차단을 해제할 수 없습니다"
+                                } else {
+                                    "유혹에 흔들리지 않도록 설정 변경과 중도 종료를 잠급니다"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onOpenStrictMode,
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.testTag("home_open_strict_mode_button")
+                        ) {
+                            Text(if (uiState.isStrictModeLocked) "상태" else "설정")
+                        }
+                    }
                 }
             }
 
@@ -741,6 +830,107 @@ fun HomeScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            // Website Blocking Settings Card (placed at bottom of Quick Block tab)
+            item {
+                val webConfig = uiState.websiteGuardConfig
+                val enabledSitesCount = uiState.blockedWebsites.count { it.isEnabled }
+                val totalSitesCount = uiState.blockedWebsites.size
+                val isDnsRunning = uiState.permissionStatus.dnsVpnRunning
+                Card(
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (webConfig.isEnabled) {
+                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+                        } else {
+                            MaterialTheme.colorScheme.surface
+                        }
+                    ),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenWebsiteSettings)
+                        .testTag("home_website_settings_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (webConfig.isEnabled) {
+                                            MaterialTheme.colorScheme.secondary
+                                        } else {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Public,
+                                    contentDescription = null,
+                                    tint = if (webConfig.isEnabled) {
+                                        MaterialTheme.colorScheme.onSecondary
+                                    } else {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    },
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "웹차단 기능 설정",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (webConfig.isEnabled) {
+                                        val vpnLabel = if (isDnsRunning) "DNS 방화벽 가동 중" else "브라우저 감시 활성"
+                                        "$vpnLabel · ${enabledSitesCount}개 사이트 차단 중"
+                                    } else {
+                                        "등록된 사이트 ${totalSitesCount}개 · TOP 300 목록 및 우회 접속 차단"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = webConfig.isEnabled,
+                                onCheckedChange = onToggleWebsiteGuard,
+                                modifier = Modifier.testTag("home_website_guard_switch")
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = onOpenWebsiteSettings,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("home_open_website_settings_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Public,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "웹차단 사이트 · 우회 차단 설정 열기",
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     }
                 }

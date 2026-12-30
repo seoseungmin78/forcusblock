@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Schedule
@@ -30,13 +31,18 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +57,7 @@ import com.example.R
 import com.example.data.local.AppListMode
 import com.example.data.local.BlockProfileEntity
 import com.example.data.local.BlockTriggerType
+import com.example.data.local.EarphoneAlarmEntity
 import com.example.data.repository.InstalledAppsProvider
 import com.example.service.FocusRuleEvaluator
 import com.example.ui.components.AppIconView
@@ -71,8 +78,15 @@ fun SchedulesScreen(
     onSaveProfile: (BlockProfileEntity) -> Unit,
     onToggleProfile: (BlockProfileEntity, Boolean) -> Unit,
     onDeleteProfile: (BlockProfileEntity) -> Unit,
+    onAddAlarm: () -> Unit,
+    onEditAlarm: (EarphoneAlarmEntity) -> Unit,
+    onToggleAlarm: (EarphoneAlarmEntity, Boolean) -> Unit,
+    onDeleteAlarm: (EarphoneAlarmEntity) -> Unit,
+    onTestRingAlarm: (EarphoneAlarmEntity) -> Unit,
+    onOpenExactAlarmSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var selectedSection by rememberSaveable { mutableIntStateOf(0) }
     var editingProfile by remember { mutableStateOf<BlockProfileEntity?>(null) }
     var isEditorOpen by remember { mutableStateOf(false) }
 
@@ -137,36 +151,120 @@ fun SchedulesScreen(
         )
     }
 
-    Box(
+    Column(
         modifier = modifier.fillMaxSize(),
-        contentAlignment = Alignment.TopCenter
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        LazyColumn(
+        // Shared Header + Feature Switcher (차단 일정·제한 | 이어폰 알람)
+        Column(
             modifier = Modifier
-                .fillMaxSize()
-                .widthIn(max = 640.dp),
-            contentPadding = PaddingValues(
-                start = 20.dp,
-                end = 20.dp,
-                top = 16.dp,
-                bottom = 96.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .fillMaxWidth()
+                .widthIn(max = 640.dp)
+                .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = if (selectedSection == 0) {
+                        stringResource(R.string.schedules_title)
+                    } else {
+                        "이어폰 알람"
+                    },
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = if (selectedSection == 0) {
+                        stringResource(R.string.schedules_subtitle)
+                    } else {
+                        "이어폰 연결과 무음·진동 모드에 따라 안전하게 울리는 전용 알람"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            SingleChoiceSegmentedButtonRow(
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                SegmentedButton(
+                    selected = selectedSection == 0,
+                    onClick = { selectedSection = 0 },
+                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                    icon = {
+                        SegmentedButtonDefaults.Icon(active = selectedSection == 0) {
+                            Icon(
+                                imageVector = Icons.Rounded.Schedule,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    },
+                    modifier = Modifier.testTag("schedules_segment_rules")
+                ) {
                     Text(
-                        text = stringResource(R.string.schedules_title),
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold
+                        text = "차단 일정 (${uiState.profiles.size})",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
+                }
+                SegmentedButton(
+                    selected = selectedSection == 1,
+                    onClick = { selectedSection = 1 },
+                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                    icon = {
+                        SegmentedButtonDefaults.Icon(active = selectedSection == 1) {
+                            Icon(
+                                imageVector = Icons.Rounded.Headphones,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    },
+                    modifier = Modifier.testTag("schedules_segment_alarms")
+                ) {
                     Text(
-                        text = stringResource(R.string.schedules_subtitle),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = "이어폰 알람 (${uiState.earphoneAlarms.size})",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
+        }
+
+        if (selectedSection == 1) {
+            EarphoneAlarmsScreen(
+                uiState = uiState,
+                onAddAlarm = onAddAlarm,
+                onEditAlarm = onEditAlarm,
+                onToggleAlarm = onToggleAlarm,
+                onDeleteAlarm = onDeleteAlarm,
+                onTestRingAlarm = onTestRingAlarm,
+                onOpenExactAlarmSettings = onOpenExactAlarmSettings,
+                showHeader = false,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = 640.dp),
+                    contentPadding = PaddingValues(
+                        start = 20.dp,
+                        end = 20.dp,
+                        top = 8.dp,
+                        bottom = 96.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
 
             // Starter Templates Strip
             item {
@@ -287,20 +385,22 @@ fun SchedulesScreen(
             }
         }
 
-        ExtendedFloatingActionButton(
-            onClick = {
-                editingProfile = null
-                isEditorOpen = true
-            },
-            icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-            text = { Text(stringResource(R.string.schedules_add)) },
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(20.dp)
-                .testTag("add_profile_fab")
-        )
+                ExtendedFloatingActionButton(
+                    onClick = {
+                        editingProfile = null
+                        isEditorOpen = true
+                    },
+                    icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                    text = { Text(stringResource(R.string.schedules_add)) },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(20.dp)
+                        .testTag("add_profile_fab")
+                )
+            }
+        }
     }
 
     if (isEditorOpen) {

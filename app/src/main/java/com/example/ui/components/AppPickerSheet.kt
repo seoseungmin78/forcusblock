@@ -1,21 +1,30 @@
 package com.example.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -31,21 +40,27 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -58,7 +73,7 @@ enum class AppPickerMode {
     GLOBAL_EXCEPTIONS
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AppPickerSheet(
     installedApps: List<InstalledAppInfo>,
@@ -76,6 +91,14 @@ fun AppPickerSheet(
     var showSystemApps by remember(mode) {
         mutableStateOf(mode == AppPickerMode.GLOBAL_EXCEPTIONS)
     }
+    var showSelectedOnly by remember { mutableStateOf(false) }
+
+    // Freeze the initial-selection sort anchor while the user toggles items so unchecking an app
+    // at the top NEVER teleports the row down or causes LazyColumn to jump away from the top.
+    val sortAnchorSelection = remember(initialSelection, showSelectedOnly) {
+        if (showSelectedOnly) selected else initialSelection
+    }
+    val listState = rememberLazyListState()
 
     val isAllowStyle = mode != AppPickerMode.BLOCKLIST
     val accentColor = if (isAllowStyle) {
@@ -95,26 +118,68 @@ fun AppPickerSheet(
         AppPickerMode.GLOBAL_EXCEPTIONS -> R.string.app_picker_global_subtitle
     }
 
-    val filteredApps = remember(installedApps, searchQuery, showSystemApps, selected) {
+    // Notice `selected` is deliberately NOT a sort key here — toggling keeps exact row positions!
+    val filteredApps = remember(installedApps, searchQuery, showSystemApps, showSelectedOnly, sortAnchorSelection) {
         val q = searchQuery.trim().lowercase()
         installedApps.filter { app ->
-            (showSystemApps || !app.isSystemApp || app.packageName in selected) &&
-                (q.isEmpty() || app.appName.lowercase().contains(q) || app.packageName.lowercase().contains(q))
+            val inAnchor = app.packageName in sortAnchorSelection
+            val passesTab = if (showSelectedOnly) {
+                inAnchor
+            } else {
+                showSystemApps || !app.isSystemApp || inAnchor
+            }
+            passesTab && (
+                q.isEmpty() ||
+                    app.appName.lowercase().contains(q) ||
+                    app.packageName.lowercase().contains(q)
+                )
         }.sortedWith(
-            compareByDescending<InstalledAppInfo> { it.packageName in selected }
+            compareByDescending<InstalledAppInfo> { it.packageName in sortAnchorSelection }
                 .thenBy { it.appName.lowercase() }
         )
+    }
+
+    LaunchedEffect(searchQuery, showSystemApps, showSelectedOnly) {
+        listState.scrollToItem(0)
     }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false),
         containerColor = MaterialTheme.colorScheme.surface
     ) {
+        val isImeVisible = WindowInsets.isImeVisible
+        val focusManager = LocalFocusManager.current
+        val keyboardController = LocalSoftwareKeyboardController.current
+        var isSearchFocused by remember { mutableStateOf(false) }
+        var wasImeVisible by remember { mutableStateOf(false) }
+
+        // If the user dismisses the keyboard via system keyboard-down arrow, clear focus too
+        // so the next Back press immediately closes the sheet cleanly.
+        LaunchedEffect(isImeVisible) {
+            if (wasImeVisible && !isImeVisible && isSearchFocused) {
+                focusManager.clearFocus(force = true)
+            }
+            wasImeVisible = isImeVisible
+        }
+
+        // Pressing Back while the keyboard is open or search box is focused ONLY hides the
+        // keyboard and keeps the App Picker open. Pressing Back again closes the picker.
+        BackHandler(enabled = true) {
+            if (isImeVisible || isSearchFocused) {
+                keyboardController?.hide()
+                focusManager.clearFocus(force = true)
+            } else {
+                onDismiss()
+            }
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .imePadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 16.dp)
         ) {
@@ -168,25 +233,53 @@ fun AppPickerSheet(
                     }
                 },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(
+                    onSearch = {
+                        keyboardController?.hide()
+                        focusManager.clearFocus(force = true)
+                    }
+                ),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .onFocusChanged { isSearchFocused = it.isFocused }
                     .testTag("app_picker_search_input")
             )
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = !showSystemApps,
-                    onClick = { showSystemApps = false },
-                    label = { Text("설치된 앱") }
-                )
-                FilterChip(
-                    selected = showSystemApps,
-                    onClick = { showSystemApps = true },
-                    label = { Text("시스템 앱 포함") }
-                )
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    FilterChip(
+                        selected = !showSelectedOnly && !showSystemApps,
+                        onClick = {
+                            showSelectedOnly = false
+                            showSystemApps = false
+                        },
+                        label = { Text("설치된 앱") },
+                        modifier = Modifier.testTag("app_picker_filter_installed")
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = showSelectedOnly,
+                        onClick = { showSelectedOnly = !showSelectedOnly },
+                        label = { Text("선택됨 (${selected.size})") },
+                        modifier = Modifier.testTag("app_picker_filter_selected")
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = !showSelectedOnly && showSystemApps,
+                        onClick = {
+                            showSelectedOnly = false
+                            showSystemApps = true
+                        },
+                        label = { Text("시스템 앱 포함") },
+                        modifier = Modifier.testTag("app_picker_filter_system")
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -209,13 +302,14 @@ fun AppPickerSheet(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "표시할 앱이 없습니다.",
+                        text = if (showSelectedOnly) "선택된 앱이 없습니다." else "표시할 앱이 없습니다.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             } else {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 380.dp),

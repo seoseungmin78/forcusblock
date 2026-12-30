@@ -23,13 +23,9 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Bolt
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -59,11 +55,15 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.example.ui.components.PermissionSetupDialog
+import com.example.ui.screens.AlarmEditorScreen
+import com.example.ui.screens.EarphoneAlarmsScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.InsightsScreen
 import com.example.ui.screens.SchedulesScreen
@@ -75,6 +75,8 @@ import com.example.ui.viewmodel.FocusViewModel
 const val ROUTE_HOME = "home"
 const val ROUTE_SCHEDULES = "schedules"
 const val ROUTE_WEBSITES = "websites"
+const val ROUTE_EARPHONE_ALARMS = "earphone_alarms"
+const val ROUTE_ALARM_EDITOR = "alarm_editor/{alarmId}"
 const val ROUTE_STRICT = "strict"
 const val ROUTE_INSIGHTS = "insights"
 
@@ -154,20 +156,6 @@ private fun FocusBlockAppShell(
                 selectedIcon = Icons.Rounded.Schedule,
                 unselectedIcon = Icons.Outlined.Schedule,
                 testTag = "nav_schedules"
-            ),
-            FocusNavDestination(
-                route = ROUTE_WEBSITES,
-                labelRes = R.string.nav_websites,
-                selectedIcon = Icons.Rounded.Public,
-                unselectedIcon = Icons.Outlined.Public,
-                testTag = "nav_websites"
-            ),
-            FocusNavDestination(
-                route = ROUTE_STRICT,
-                labelRes = R.string.nav_strict_mode,
-                selectedIcon = Icons.Rounded.Lock,
-                unselectedIcon = Icons.Outlined.Lock,
-                testTag = "nav_strict"
             ),
             FocusNavDestination(
                 route = ROUTE_INSIGHTS,
@@ -297,6 +285,31 @@ private fun FocusBlockAppShell(
         Unit
     }
 
+    val openExactAlarmSettings = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val opened = runCatching {
+                context.startActivity(
+                    Intent(
+                        Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                        Uri.parse("package:${context.packageName}")
+                    ).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                    }
+                )
+            }.isSuccess
+            if (!opened) {
+                runCatching {
+                    context.startActivity(
+                        Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                        }
+                    )
+                }
+            }
+        }
+        Unit
+    }
+
     val toggleWebsiteGuardWithVpnConsent: (Boolean) -> Unit = { enabled ->
         if (enabled) {
             val prepareIntent = runCatching { VpnService.prepare(context) }.getOrNull()
@@ -351,6 +364,8 @@ private fun FocusBlockAppShell(
         )
     }
 
+    val showBottomChrome = currentRoute != ROUTE_ALARM_EDITOR
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 600.dp
 
@@ -359,13 +374,15 @@ private fun FocusBlockAppShell(
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
-                if (!useNavRail) {
+                if (showBottomChrome && !useNavRail) {
                     NavigationBar(
                         containerColor = MaterialTheme.colorScheme.surface,
                         tonalElevation = 2.dp
                     ) {
                         destinations.forEach { dest ->
-                            val selected = currentRoute == dest.route
+                            val selected = currentRoute == dest.route ||
+                                (dest.route == ROUTE_HOME && (currentRoute == ROUTE_STRICT || currentRoute == ROUTE_WEBSITES)) ||
+                                (dest.route == ROUTE_SCHEDULES && currentRoute == ROUTE_EARPHONE_ALARMS)
                             NavigationBarItem(
                                 selected = selected,
                                 onClick = { navigateTo(dest.route) },
@@ -394,12 +411,14 @@ private fun FocusBlockAppShell(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                if (useNavRail) {
+                if (showBottomChrome && useNavRail) {
                     NavigationRail(
                         containerColor = MaterialTheme.colorScheme.surface
                     ) {
                         destinations.forEach { dest ->
-                            val selected = currentRoute == dest.route
+                            val selected = currentRoute == dest.route ||
+                                (dest.route == ROUTE_HOME && (currentRoute == ROUTE_STRICT || currentRoute == ROUTE_WEBSITES)) ||
+                                (dest.route == ROUTE_SCHEDULES && currentRoute == ROUTE_EARPHONE_ALARMS)
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = { navigateTo(dest.route) },
@@ -438,7 +457,18 @@ private fun FocusBlockAppShell(
                                 onRunOverlaySelfTest = viewModel::runLiveOverlaySelfTest,
                                 onOpenFocusLauncher = openFocusLauncher,
                                 onToggleHomeLauncherAlias = viewModel::setHomeLauncherAliasEnabled,
-                                onOpenHomeAppSettings = openHomeAppSettings
+                                onOpenHomeAppSettings = openHomeAppSettings,
+                                onOpenStrictMode = {
+                                    navController.navigate(ROUTE_STRICT) {
+                                        launchSingleTop = true
+                                    }
+                                },
+                                onOpenWebsiteSettings = {
+                                    navController.navigate(ROUTE_WEBSITES) {
+                                        launchSingleTop = true
+                                    }
+                                },
+                                onToggleWebsiteGuard = toggleWebsiteGuardWithVpnConsent
                             )
                         }
                         composable(ROUTE_SCHEDULES) {
@@ -447,7 +477,13 @@ private fun FocusBlockAppShell(
                                 appsProvider = viewModel.appsProvider,
                                 onSaveProfile = viewModel::saveProfile,
                                 onToggleProfile = viewModel::toggleProfileEnabled,
-                                onDeleteProfile = viewModel::deleteProfile
+                                onDeleteProfile = viewModel::deleteProfile,
+                                onAddAlarm = { navController.navigate("alarm_editor/-1") },
+                                onEditAlarm = { alarm -> navController.navigate("alarm_editor/${alarm.id}") },
+                                onToggleAlarm = viewModel::toggleEarphoneAlarm,
+                                onDeleteAlarm = viewModel::deleteEarphoneAlarm,
+                                onTestRingAlarm = viewModel::testRingEarphoneAlarm,
+                                onOpenExactAlarmSettings = openExactAlarmSettings
                             )
                         }
                         composable(ROUTE_WEBSITES) {
@@ -462,13 +498,49 @@ private fun FocusBlockAppShell(
                                 onToggleWebsiteRule = viewModel::toggleWebsiteRule,
                                 onDeleteWebsiteRule = viewModel::deleteWebsiteRule,
                                 onOpenNetworkSettings = openNetworkSettings,
-                                onOpenAccessibilitySettings = openAccessibilitySettings
+                                onOpenAccessibilitySettings = openAccessibilitySettings,
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+                        composable(ROUTE_EARPHONE_ALARMS) {
+                            EarphoneAlarmsScreen(
+                                uiState = uiState,
+                                onAddAlarm = { navController.navigate("alarm_editor/-1") },
+                                onEditAlarm = { alarm -> navController.navigate("alarm_editor/${alarm.id}") },
+                                onToggleAlarm = viewModel::toggleEarphoneAlarm,
+                                onDeleteAlarm = viewModel::deleteEarphoneAlarm,
+                                onTestRingAlarm = viewModel::testRingEarphoneAlarm,
+                                onOpenExactAlarmSettings = openExactAlarmSettings
+                            )
+                        }
+                        composable(
+                            route = ROUTE_ALARM_EDITOR,
+                            arguments = listOf(navArgument("alarmId") { type = NavType.LongType })
+                        ) { entry ->
+                            val alarmId = entry.arguments?.getLong("alarmId") ?: -1L
+                            val existing = remember(alarmId, uiState.earphoneAlarms) {
+                                if (alarmId > 0L) uiState.earphoneAlarms.firstOrNull { it.id == alarmId } else null
+                            }
+                            AlarmEditorScreen(
+                                existingAlarm = existing,
+                                onBack = { navController.popBackStack() },
+                                onSave = { saved ->
+                                    viewModel.saveEarphoneAlarm(saved)
+                                    navController.popBackStack()
+                                },
+                                onDelete = if (existing != null) {
+                                    { toDelete ->
+                                        viewModel.deleteEarphoneAlarm(toDelete)
+                                        navController.popBackStack()
+                                    }
+                                } else null
                             )
                         }
                         composable(ROUTE_STRICT) {
                             StrictModeScreen(
                                 uiState = uiState,
-                                onActivateStrictMode = viewModel::activateStrictMode
+                                onActivateStrictMode = viewModel::activateStrictMode,
+                                onBack = { navController.popBackStack() }
                             )
                         }
                         composable(ROUTE_INSIGHTS) {
