@@ -94,14 +94,6 @@ jobs:
           echo "Signing keystore source: ${SIGNING_SOURCE}"
           echo "Signing certificate SHA-256: ${SHA256}"
 
-      - name: Persist signing keystore across all branches (90-day rolling artifact)
-        uses: actions/upload-artifact@v4
-        with:
-          name: focusblock-signing-keystore
-          path: debug.keystore
-          retention-days: 90
-          if-no-files-found: error
-
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
@@ -127,7 +119,7 @@ jobs:
             echo "- **Certificate SHA-256**: \`${{ steps.prepare-keystore.outputs.sha256 }}\`"
             if [ "${{ steps.prepare-keystore.outputs.source }}" = "newly-generated" ]; then
               echo ""
-              echo "> **안내**: 최초 1회 새 서명 키가 생성되어 90일 교차 브랜치 아티팩트(\`focusblock-signing-keystore\`)와 캐시에 저장되었습니다. 이 APK를 1회 설치한 뒤부터는 브랜치가 바뀌어도 동일 서명으로 업데이트 설치됩니다. 90일 이상 공백에도 영구 유지하려면 리포지토리 Secrets에 \`DEBUG_KEYSTORE_BASE64\`를 등록하세요."
+              echo "> **안내**: 최초 1회 새 서명 키가 생성되어 캐시에 저장되었습니다. 이후 빌드에서도 동일 서명으로 덮어쓰기 업데이트됩니다."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
