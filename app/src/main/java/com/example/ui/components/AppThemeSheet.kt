@@ -105,12 +105,12 @@ fun AppThemeSheet(
                 }
                 Column {
                     Text(
-                        text = if (initialFocusOnHomeThemes) "포커스 홈 · 앱 테마 설정" else "앱 테마 및 다크 모드",
+                        text = if (initialFocusOnHomeThemes) "전체 앱 · 포커스 홈 테마" else "전체 앱 테마 및 색상",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "변경 내용은 즉시 적용되며 업데이트 시에도 자동 유지됩니다",
+                        text = "하단 패널·카드·배경 등 앱 전체 색상이 즉시 변경됩니다",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -202,7 +202,7 @@ private fun AppAccentColorSection(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-            text = "앱 강조 색상 테마",
+            text = "전체 앱 색상 팔레트 (하단 패널·버튼·배경)",
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold
         )
@@ -271,7 +271,7 @@ private fun FocusHomeThemeSection(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-            text = "포커스 홈 배경 테마",
+            text = "전체 앱 · 홈 테마 프리셋",
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold
         )

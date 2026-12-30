@@ -29,16 +29,20 @@ import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -79,6 +83,7 @@ import com.example.ui.screens.SchedulesScreen
 import com.example.ui.screens.StrictModeScreen
 import com.example.ui.screens.WebsitesScreen
 import com.example.ui.theme.FocusBlockTheme
+import com.example.ui.theme.LocalFocusChromePalette
 import com.example.ui.theme.resolveDarkTheme
 import com.example.ui.viewmodel.FocusViewModel
 import com.example.update.AppUpdateManager
@@ -110,7 +115,8 @@ class MainActivity : ComponentActivity() {
             val prefs = uiState.appPreferences
             FocusBlockTheme(
                 darkTheme = resolveDarkTheme(prefs.parsedThemeMode),
-                colorTheme = prefs.parsedColorTheme
+                colorTheme = prefs.parsedColorTheme,
+                focusHomeTheme = prefs.parsedFocusHomeTheme
             ) {
                 FocusBlockAppShell(viewModel = viewModel)
             }
@@ -436,6 +442,7 @@ private fun FocusBlockAppShell(
     }
 
     val showBottomChrome = currentRoute != ROUTE_ALARM_EDITOR
+    val chrome = LocalFocusChromePalette.current
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 600.dp
@@ -446,32 +453,42 @@ private fun FocusBlockAppShell(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
                 if (showBottomChrome && !useNavRail) {
-                    NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 2.dp
-                    ) {
-                        destinations.forEach { dest ->
-                            val selected = currentRoute == dest.route ||
-                                (dest.route == ROUTE_HOME && (currentRoute == ROUTE_STRICT || currentRoute == ROUTE_WEBSITES)) ||
-                                (dest.route == ROUTE_SCHEDULES && currentRoute == ROUTE_EARPHONE_ALARMS)
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { navigateTo(dest.route) },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = stringResource(dest.labelRes)
-                                    )
-                                },
-                                label = {
-                                    Text(
-                                        text = stringResource(dest.labelRes),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                modifier = Modifier.testTag(dest.testTag)
-                            )
+                    Column {
+                        HorizontalDivider(color = chrome.navBarTopBorder, thickness = 0.75.dp)
+                        NavigationBar(
+                            containerColor = chrome.navBarContainer,
+                            tonalElevation = 0.dp
+                        ) {
+                            destinations.forEach { dest ->
+                                val selected = currentRoute == dest.route ||
+                                    (dest.route == ROUTE_HOME && (currentRoute == ROUTE_STRICT || currentRoute == ROUTE_WEBSITES)) ||
+                                    (dest.route == ROUTE_SCHEDULES && currentRoute == ROUTE_EARPHONE_ALARMS)
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { navigateTo(dest.route) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                            contentDescription = stringResource(dest.labelRes)
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = stringResource(dest.labelRes),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = chrome.navSelectedIcon,
+                                        selectedTextColor = chrome.navSelectedText,
+                                        indicatorColor = chrome.navIndicator,
+                                        unselectedIconColor = chrome.navUnselected,
+                                        unselectedTextColor = chrome.navUnselected
+                                    ),
+                                    modifier = Modifier.testTag(dest.testTag)
+                                )
+                            }
                         }
                     }
                 }
@@ -484,7 +501,7 @@ private fun FocusBlockAppShell(
             ) {
                 if (showBottomChrome && useNavRail) {
                     NavigationRail(
-                        containerColor = MaterialTheme.colorScheme.surface
+                        containerColor = chrome.navBarContainer
                     ) {
                         destinations.forEach { dest ->
                             val selected = currentRoute == dest.route ||
@@ -500,6 +517,13 @@ private fun FocusBlockAppShell(
                                     )
                                 },
                                 label = { Text(stringResource(dest.labelRes)) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = chrome.navSelectedIcon,
+                                    selectedTextColor = chrome.navSelectedText,
+                                    indicatorColor = chrome.navIndicator,
+                                    unselectedIconColor = chrome.navUnselected,
+                                    unselectedTextColor = chrome.navUnselected
+                                ),
                                 modifier = Modifier.testTag(dest.testTag)
                             )
                         }

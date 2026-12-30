@@ -1,12 +1,14 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -24,18 +26,18 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.HourglassTop
-import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +49,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -65,6 +68,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.AppListMode
@@ -73,8 +77,12 @@ import com.example.data.local.BlockTriggerType
 import com.example.data.repository.InstalledAppInfo
 import com.example.data.repository.InstalledAppsProvider
 import com.example.service.FocusRuleEvaluator
+import com.example.ui.components.AlarmWheelTimePicker
 import com.example.ui.components.AppPickerMode
 import com.example.ui.components.AppPickerSheet
+import com.example.ui.components.DurationWheelTimePicker
+import com.example.ui.components.formatKoreanAmPmTime
+import com.example.ui.components.formatScheduleDurationSummary
 import com.example.ui.theme.JetBrainsMonoFamily
 import kotlin.math.roundToInt
 
@@ -112,6 +120,7 @@ fun ProfileEditorSheet(
     var dailyLimitMinutes by remember(initialProfile) {
         mutableIntStateOf(initialProfile?.dailyLimitMinutes ?: 30)
     }
+    var editingStartEndpoint by remember(initialProfile) { mutableStateOf(true) }
     var showAppPicker by remember { mutableStateOf(false) }
 
     val isEditing = initialProfile != null && initialProfile.id != 0L
@@ -300,40 +309,163 @@ fun ProfileEditorSheet(
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text(
-                            text = "차단 시간대",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            TimeStepperCard(
+                            Text(
+                                text = "차단 시간대",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(
+                                    text = formatScheduleDurationSummary(
+                                        startHour = startHour,
+                                        startMinute = startMinute,
+                                        endHour = endHour,
+                                        endMinute = endMinute
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        // Start & End Time Selector Tabs
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ScheduleTimeEndpointCard(
                                 label = "시작 시간",
                                 hour = startHour,
                                 minute = startMinute,
-                                onStepMinutes = { delta ->
-                                    val total = (startHour * 60 + startMinute + delta + 1440) % 1440
-                                    startHour = total / 60
-                                    startMinute = total % 60
-                                },
+                                selected = editingStartEndpoint,
+                                onClick = { editingStartEndpoint = true },
+                                testTag = "schedule_start_time_card",
                                 modifier = Modifier.weight(1f)
                             )
-                            TimeStepperCard(
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            ScheduleTimeEndpointCard(
                                 label = "종료 시간",
                                 hour = endHour,
                                 minute = endMinute,
-                                onStepMinutes = { delta ->
-                                    val total = (endHour * 60 + endMinute + delta + 1440) % 1440
-                                    endHour = total / 60
-                                    endMinute = total % 60
-                                },
+                                selected = !editingStartEndpoint,
+                                onClick = { editingStartEndpoint = false },
+                                testTag = "schedule_end_time_card",
                                 modifier = Modifier.weight(1f)
                             )
                         }
+
+                        // Alarm-style Wheel Time Picker for active endpoint (Start or End)
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = if (editingStartEndpoint) "시작 시간 설정 중" else "종료 시간 설정 중",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                AlarmWheelTimePicker(
+                                    hour24 = if (editingStartEndpoint) startHour else endHour,
+                                    minute = if (editingStartEndpoint) startMinute else endMinute,
+                                    wheelKey = if (editingStartEndpoint) "start" else "end",
+                                    onTimeChange = { newHour, newMin ->
+                                        if (editingStartEndpoint) {
+                                            startHour = newHour
+                                            startMinute = newMin
+                                        } else {
+                                            endHour = newHour
+                                            endMinute = newMin
+                                        }
+                                    },
+                                    testTagPrefix = if (editingStartEndpoint) "schedule_start_wheel" else "schedule_end_wheel"
+                                )
+                            }
+                        }
+
+                        // Quick Schedule Range Presets (1-tap common windows)
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            val presets = listOf(
+                                Triple("업무 09~18", 9 to 0, 18 to 0),
+                                Triple("야간 23~07", 23 to 0, 7 to 0),
+                                Triple("오전 06~12", 6 to 0, 12 to 0),
+                                Triple("종일 24시간", 0 to 0, 0 to 0)
+                            )
+                            presets.forEach { (presetLabel, startPair, endPair) ->
+                                val isPresetActive = startHour == startPair.first &&
+                                    startMinute == startPair.second &&
+                                    endHour == endPair.first &&
+                                    endMinute == endPair.second
+                                Surface(
+                                    color = if (isPresetActive) {
+                                        MaterialTheme.colorScheme.secondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surface
+                                    },
+                                    shape = RoundedCornerShape(999.dp),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isPresetActive) MaterialTheme.colorScheme.secondary
+                                        else MaterialTheme.colorScheme.outlineVariant
+                                    ),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable {
+                                            startHour = startPair.first
+                                            startMinute = startPair.second
+                                            endHour = endPair.first
+                                            endMinute = endPair.second
+                                        }
+                                        .testTag("schedule_preset_$presetLabel")
+                                ) {
+                                    Text(
+                                        text = presetLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (isPresetActive) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isPresetActive) {
+                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
                         val dayPairs = listOf(
                             1 to "월", 2 to "화", 3 to "수", 4 to "목", 5 to "금", 6 to "토", 7 to "일"
@@ -346,6 +478,7 @@ fun ProfileEditorSheet(
                                 val isOn = dayNum in activeDays
                                 Box(
                                     modifier = Modifier
+                                        .minimumInteractiveComponentSize()
                                         .size(40.dp)
                                         .clip(CircleShape)
                                         .background(
@@ -377,7 +510,7 @@ fun ProfileEditorSheet(
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -398,13 +531,43 @@ fun ProfileEditorSheet(
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
-                        Slider(
-                            value = dailyLimitMinutes.toFloat(),
-                            onValueChange = {
-                                dailyLimitMinutes = ((it / 5f).roundToInt() * 5).coerceIn(10, 180)
+
+                        DurationWheelTimePicker(
+                            hours = dailyLimitMinutes / 60,
+                            minutes = dailyLimitMinutes % 60,
+                            seconds = 0,
+                            maxHours = 12,
+                            showSeconds = false,
+                            onDurationChange = { h, m, _ ->
+                                dailyLimitMinutes = (h * 60 + m).coerceIn(5, 720)
                             },
-                            valueRange = 10f..180f
+                            darkHeroStyle = false,
+                            testTagPrefix = "daily_limit_picker"
                         )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(15 to "15분", 30 to "30분", 60 to "1시간", 120 to "2시간").forEach { (mins, text) ->
+                                FilterChip(
+                                    selected = dailyLimitMinutes == mins,
+                                    onClick = { dailyLimitMinutes = mins },
+                                    label = {
+                                        Text(
+                                            text = text,
+                                            modifier = Modifier.fillMaxWidth(),
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 1
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("daily_limit_preset_$mins")
+                                )
+                            }
+                        }
+
                         Text(
                             text = if (isAllowlist) {
                                 "허용 목록과 공통 예외에 없는 각 앱이 오늘 설정한 사용 시간에 도달하면 자정까지 차단됩니다."
@@ -514,53 +677,57 @@ fun ProfileEditorSheet(
 }
 
 @Composable
-private fun TimeStepperCard(
+private fun ScheduleTimeEndpointCard(
     label: String,
     hour: Int,
     minute: Int,
-    onStepMinutes: (Int) -> Unit,
+    selected: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
     modifier: Modifier = Modifier
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.surface,
+        color = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
         shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(
+            width = if (selected) 2.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+        ),
         modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .testTag(testTag)
     ) {
         Column(
-            modifier = Modifier.padding(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = formatKoreanAmPmTime(hour, minute),
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontFamily = JetBrainsMonoFamily,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = FocusRuleEvaluator.formatTime(hour, minute),
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                IconButton(
-                    onClick = { onStepMinutes(-30) },
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    Icon(Icons.Rounded.Remove, contentDescription = "30분 감소")
-                }
-                Text(
-                    text = FocusRuleEvaluator.formatTime(hour, minute),
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontFamily = JetBrainsMonoFamily,
-                        fontWeight = FontWeight.Bold
-                    )
-                )
-                IconButton(
-                    onClick = { onStepMinutes(30) },
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = "30분 증가")
-                }
-            }
         }
     }
 }

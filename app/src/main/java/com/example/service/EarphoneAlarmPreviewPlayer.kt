@@ -6,6 +6,8 @@ import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -19,20 +21,29 @@ data class SystemRingtoneOption(
 
 /**
  * Helper for loading system alarm sounds, resolving SAF song names, and
- * previewing sound/vibration safely inside the Alarm Editor.
+ * previewing sound/vibration safely inside the Alarm & Timer Editors.
  */
 class EarphoneAlarmPreviewPlayer(private val context: Context) {
     private var mediaPlayer: MediaPlayer? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var autoStopRunnable: Runnable? = null
 
     fun playSoundPreview(
         soundUriString: String,
         volumePercent: Int,
-        earphoneOnly: Boolean
+        earphoneOnly: Boolean,
+        autoStopAfterMillis: Long = 0L,
+        onAutoStop: (() -> Unit)? = null
     ): Boolean {
         stopSoundPreview()
+        val clampedVol = volumePercent.coerceIn(0, 100)
+        if (clampedVol == 0) {
+            onAutoStop?.invoke()
+            return false
+        }
         val isEarphone = AudioDeviceMonitor.isEarphoneConnected(context)
         val uri = resolveEffectiveAlarmUri(soundUriString) ?: return false
-        val vol = (volumePercent.coerceIn(0, 100) / 100f)
+        val vol = clampedVol / 100f
 
         return runCatching {
             val player = MediaPlayer()
@@ -50,10 +61,21 @@ class EarphoneAlarmPreviewPlayer(private val context: Context) {
             player.setDataSource(context, uri)
             player.isLooping = false
             player.setVolume(vol, vol)
-            player.setOnCompletionListener { stopSoundPreview() }
+            player.setOnCompletionListener {
+                stopSoundPreview()
+                onAutoStop?.invoke()
+            }
             player.prepare()
             player.start()
             mediaPlayer = player
+            if (autoStopAfterMillis > 0L) {
+                val runnable = Runnable {
+                    stopSoundPreview()
+                    onAutoStop?.invoke()
+                }
+                autoStopRunnable = runnable
+                mainHandler.postDelayed(runnable, autoStopAfterMillis)
+            }
             true
         }.getOrElse {
             stopSoundPreview()
@@ -62,11 +84,17 @@ class EarphoneAlarmPreviewPlayer(private val context: Context) {
     }
 
     fun stopSoundPreview() {
+        autoStopRunnable?.let { mainHandler.removeCallbacks(it) }
+        autoStopRunnable = null
         runCatching {
             mediaPlayer?.stop()
             mediaPlayer?.release()
         }
         mediaPlayer = null
+    }
+
+    fun stopVibrationPreview() {
+        runCatching { resolveVibrator(context)?.cancel() }
     }
 
     fun previewVibration(pattern: AlarmVibrationPattern, intensityLevel: Int) {
@@ -91,7 +119,7 @@ class EarphoneAlarmPreviewPlayer(private val context: Context) {
 
     fun stopAll() {
         stopSoundPreview()
-        resolveVibrator(context)?.cancel()
+        stopVibrationPreview()
     }
 
     companion object {

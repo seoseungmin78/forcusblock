@@ -89,13 +89,14 @@ import com.example.ui.components.AppIconView
 import com.example.ui.components.AppPickerMode
 import com.example.ui.components.AppPickerSheet
 import com.example.ui.components.CountdownArcGauge
+import com.example.ui.components.DurationWheelTimePicker
 import com.example.ui.components.EmergencyPassCard
 import com.example.ui.components.PomodoroRoutineCard
 import com.example.ui.components.QuickSettingsTileBannerCard
 import com.example.ui.theme.CobaltLight
 import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.LocalFocusChromePalette
 import com.example.ui.theme.MintAccent
-import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.StrictAmberLight
 import com.example.ui.viewmodel.FocusUiState
 import kotlin.math.roundToInt
@@ -1057,10 +1058,11 @@ private fun QuickBlockHeroCard(
     val isAllowlist = listMode == AppListMode.ALLOWLIST
     val lockedByStrict = isRunning && uiState.isStrictModeLocked && uiState.strictMode.lockQuickBlock
     val presets = listOf(15, 30, 60, 120)
+    val chrome = LocalFocusChromePalette.current
 
     Card(
         shape = RoundedCornerShape(26.dp),
-        colors = CardDefaults.cardColors(containerColor = ObsidianBg),
+        colors = CardDefaults.cardColors(containerColor = chrome.heroContainer),
         modifier = Modifier.fillMaxWidth()
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
@@ -1077,8 +1079,8 @@ private fun QuickBlockHeroCard(
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                ObsidianBg.copy(alpha = 0.55f),
-                                ObsidianBg.copy(alpha = 0.88f)
+                                chrome.heroGradientStart.copy(alpha = 0.62f),
+                                chrome.heroGradientEnd.copy(alpha = 0.92f)
                             )
                         )
                     )
@@ -1248,16 +1250,17 @@ private fun QuickBlockHeroCard(
                         }
                     }
 
-                    Slider(
-                        value = selectedMinutes.toFloat(),
-                        onValueChange = { onSelectMinutes(((it / 5f).roundToInt() * 5).coerceIn(5, 180)) },
-                        valueRange = 5f..180f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = MintAccent,
-                            activeTrackColor = CobaltLight,
-                            inactiveTrackColor = Color.White.copy(alpha = 0.18f)
-                        ),
-                        modifier = Modifier.fillMaxWidth()
+                    DurationWheelTimePicker(
+                        hours = selectedMinutes / 60,
+                        minutes = selectedMinutes % 60,
+                        seconds = 0,
+                        maxHours = 12,
+                        showSeconds = false,
+                        onDurationChange = { h, m, _ ->
+                            onSelectMinutes((h * 60 + m).coerceIn(1, 720))
+                        },
+                        darkHeroStyle = true,
+                        testTagPrefix = "quick_block_duration"
                     )
 
                     Row(

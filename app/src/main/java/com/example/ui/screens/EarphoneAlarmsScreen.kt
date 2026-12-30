@@ -74,7 +74,7 @@ import com.example.ui.components.EarphoneTimerSection
 import com.example.ui.theme.CobaltLight
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.MintAccent
-import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.LocalFocusChromePalette
 import com.example.ui.theme.StrictAmberLight
 import com.example.ui.viewmodel.FocusUiState
 import com.example.ui.viewmodel.StopwatchUiState
@@ -262,9 +262,10 @@ fun EarphoneAlarmsScreen(
             // Live Audio Environment Hero Card
             item {
                 val connected = audioStatus.isEarphoneConnected
+                val chrome = LocalFocusChromePalette.current
                 Card(
                     shape = RoundedCornerShape(24.dp),
-                    colors = CardDefaults.cardColors(containerColor = ObsidianBg),
+                    colors = CardDefaults.cardColors(containerColor = chrome.heroContainer),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -273,8 +274,8 @@ fun EarphoneAlarmsScreen(
                             .background(
                                 Brush.verticalGradient(
                                     listOf(
-                                        Color(0xFF13223F),
-                                        ObsidianBg
+                                        chrome.heroGradientStart,
+                                        chrome.heroGradientEnd
                                     )
                                 )
                             )

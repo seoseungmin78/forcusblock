@@ -19,13 +19,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.Button
@@ -35,7 +33,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -44,8 +41,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -55,21 +55,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.AlarmVibrationPattern
 import com.example.data.local.EarphoneTimerStateEntity
+import com.example.service.EarphoneAlarmPreviewPlayer
 import com.example.service.FocusRuleEvaluator
 import com.example.ui.theme.CobaltLight
 import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.LocalFocusChromePalette
 import com.example.ui.theme.MintAccent
-import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.StrictAmberLight
 import com.example.ui.viewmodel.FocusUiState
 import com.example.ui.viewmodel.StopwatchUiState
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -110,15 +112,41 @@ fun EarphoneTimerSection(
     onTestRingTimer: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val previewPlayer = remember(context) { EarphoneAlarmPreviewPlayer(context) }
+    DisposableEffect(Unit) {
+        onDispose { previewPlayer.stopAll() }
+    }
+
     val timer = uiState.earphoneTimer
     val isActiveOrPaused = timer.isActiveOrPaused
-    val isRunning = timer.isCurrentlyRunning(uiState.nowMillis)
+    val isRunningFlag = timer.isRunning && !timer.isPaused && timer.endTimeMillis > 0L
+
+    // High-frequency local countdown ticker (100ms) while timer is running so both digits and arc gauge
+    // smoothly shrink in real time from the exact moment "타이머 시작" is pressed.
+    var liveNowMillis by remember(timer.endTimeMillis, isRunningFlag) {
+        mutableLongStateOf(System.currentTimeMillis())
+    }
+    LaunchedEffect(isRunningFlag, timer.endTimeMillis) {
+        if (isRunningFlag) {
+            while (true) {
+                val currentNow = System.currentTimeMillis()
+                liveNowMillis = currentNow
+                if (currentNow >= timer.endTimeMillis) break
+                delay(100L)
+            }
+        }
+    }
+
+    val effectiveNowMillis = if (isRunningFlag) liveNowMillis else uiState.nowMillis
+    val isRunning = timer.isCurrentlyRunning(effectiveNowMillis)
 
     val initialSecTotal = (timer.totalDurationMillis / 1000L).coerceIn(60L, 359_999L).toInt()
     var pickedHours by rememberSaveable { mutableIntStateOf(initialSecTotal / 3600) }
     var pickedMinutes by rememberSaveable { mutableIntStateOf((initialSecTotal % 3600) / 60) }
     var pickedSeconds by rememberSaveable { mutableIntStateOf(initialSecTotal % 60) }
     var timerLabel by rememberSaveable { mutableStateOf(timer.label) }
+    var sliderVolume by remember(timer.volumePercent) { mutableIntStateOf(timer.volumePercent) }
 
     val configuredMillis = ((pickedHours * 3600L) + (pickedMinutes * 60L) + pickedSeconds) * 1000L
 
@@ -126,10 +154,11 @@ fun EarphoneTimerSection(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        val chrome = LocalFocusChromePalette.current
         // Hero Timer Card
         Card(
             shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = ObsidianBg),
+            colors = CardDefaults.cardColors(containerColor = chrome.heroContainer),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("earphone_timer_hero_card")
@@ -140,8 +169,8 @@ fun EarphoneTimerSection(
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                Color(0xFF13223F),
-                                ObsidianBg
+                                chrome.heroGradientStart,
+                                chrome.heroGradientEnd
                             )
                         )
                     )
@@ -150,8 +179,8 @@ fun EarphoneTimerSection(
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 if (isActiveOrPaused) {
-                    val remainingMs = timer.remainingMillis(uiState.nowMillis)
-                    val progress = timer.progress(uiState.nowMillis)
+                    val remainingMs = timer.remainingMillis(effectiveNowMillis)
+                    val progress = timer.progress(effectiveNowMillis)
                     val finishTimeStr = remember(timer.endTimeMillis, isRunning) {
                         if (isRunning && timer.endTimeMillis > 0L) {
                             SimpleDateFormat("a h:mm", Locale.KOREA).format(Date(timer.endTimeMillis))
@@ -279,51 +308,21 @@ fun EarphoneTimerSection(
                         }
                     }
                 } else {
-                    // Idle Timer Picker (H : M : S)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        TimeUnitStepper(
-                            label = "시간",
-                            value = pickedHours,
-                            maxValue = 23,
-                            tagPrefix = "timer_hours",
-                            onValueChange = { pickedHours = it }
-                        )
-                        Text(
-                            text = ":",
-                            style = MaterialTheme.typography.displaySmall.copy(
-                                fontFamily = JetBrainsMonoFamily,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = Color.White.copy(alpha = 0.5f)
-                        )
-                        TimeUnitStepper(
-                            label = "분",
-                            value = pickedMinutes,
-                            maxValue = 59,
-                            tagPrefix = "timer_minutes",
-                            onValueChange = { pickedMinutes = it }
-                        )
-                        Text(
-                            text = ":",
-                            style = MaterialTheme.typography.displaySmall.copy(
-                                fontFamily = JetBrainsMonoFamily,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = Color.White.copy(alpha = 0.5f)
-                        )
-                        TimeUnitStepper(
-                            label = "초",
-                            value = pickedSeconds,
-                            maxValue = 59,
-                            step = 10,
-                            tagPrefix = "timer_seconds",
-                            onValueChange = { pickedSeconds = it }
-                        )
-                    }
+                    // Idle Timer Picker (Samsung Clock-style H : M : S wheel + tap-for-keypad)
+                    DurationWheelTimePicker(
+                        hours = pickedHours,
+                        minutes = pickedMinutes,
+                        seconds = pickedSeconds,
+                        maxHours = 99,
+                        showSeconds = true,
+                        darkHeroStyle = true,
+                        onDurationChange = { h, m, s ->
+                            pickedHours = h
+                            pickedMinutes = m
+                            pickedSeconds = s
+                        },
+                        testTagPrefix = "earphone_timer_wheel"
+                    )
 
                     // Quick Preset Chips
                     FlowRow(
@@ -486,7 +485,7 @@ fun EarphoneTimerSection(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
-                // Volume Slider
+                // Volume Slider (instant short sound preview on release / tap)
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -510,33 +509,54 @@ fun EarphoneTimerSection(
                             )
                         }
                         Text(
-                            text = "${timer.volumePercent}%",
+                            text = "${sliderVolume}%",
                             style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFamily),
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.Bold
                         )
                     }
                     Slider(
-                        value = timer.volumePercent.toFloat(),
+                        value = sliderVolume.toFloat(),
                         onValueChange = { value ->
-                            onUpdateTimerPrefs(timer.copy(volumePercent = value.roundToInt().coerceIn(0, 100)))
+                            sliderVolume = ((value / 5f).roundToInt() * 5).coerceIn(0, 100)
                         },
-                        valueRange = 0f..100f
+                        onValueChangeFinished = {
+                            onUpdateTimerPrefs(timer.copy(volumePercent = sliderVolume))
+                            if (sliderVolume > 0) {
+                                previewPlayer.playSoundPreview(
+                                    soundUriString = "",
+                                    volumePercent = sliderVolume,
+                                    earphoneOnly = timer.earphoneOnly,
+                                    autoStopAfterMillis = 1800L
+                                )
+                            } else {
+                                previewPlayer.stopSoundPreview()
+                            }
+                        },
+                        valueRange = 0f..100f,
+                        modifier = Modifier.testTag("timer_volume_slider")
                     )
                 }
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
+                val activePattern = AlarmVibrationPattern.fromStored(timer.vibrationPattern)
                 TimerSettingSwitchRow(
                     title = "진동 사용",
                     subtitle = "타이머 종료 시 선택한 진동 패턴으로 함께 알립니다",
                     checked = timer.vibrationEnabled,
                     testTag = "timer_vibration_switch",
-                    onCheckedChange = { onUpdateTimerPrefs(timer.copy(vibrationEnabled = it)) }
+                    onCheckedChange = { enabled ->
+                        onUpdateTimerPrefs(timer.copy(vibrationEnabled = enabled))
+                        if (enabled) {
+                            previewPlayer.previewVibration(activePattern, intensityLevel = 3)
+                        } else {
+                            previewPlayer.stopVibrationPreview()
+                        }
+                    }
                 )
 
                 if (timer.vibrationEnabled) {
-                    val activePattern = AlarmVibrationPattern.fromStored(timer.vibrationPattern)
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -545,7 +565,10 @@ fun EarphoneTimerSection(
                         AlarmVibrationPattern.entries.forEach { pattern ->
                             FilterChip(
                                 selected = activePattern == pattern,
-                                onClick = { onUpdateTimerPrefs(timer.copy(vibrationPattern = pattern.name)) },
+                                onClick = {
+                                    onUpdateTimerPrefs(timer.copy(vibrationPattern = pattern.name))
+                                    previewPlayer.previewVibration(pattern, intensityLevel = 3)
+                                },
                                 label = { Text(pattern.displayName) },
                                 leadingIcon = if (activePattern == pattern) {
                                     {
@@ -555,75 +578,13 @@ fun EarphoneTimerSection(
                                             modifier = Modifier.size(16.dp)
                                         )
                                     }
-                                } else null
+                                } else null,
+                                modifier = Modifier.testTag("timer_vib_pattern_${pattern.name}")
                             )
                         }
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun TimeUnitStepper(
-    label: String,
-    value: Int,
-    maxValue: Int,
-    step: Int = 1,
-    tagPrefix: String,
-    onValueChange: (Int) -> Unit
-) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = CobaltLight
-        )
-        IconButton(
-            onClick = {
-                val next = if (value + step > maxValue) 0 else value + step
-                onValueChange(next)
-            },
-            modifier = Modifier.testTag("${tagPrefix}_plus")
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Add,
-                contentDescription = "$label 증가",
-                tint = Color.White
-            )
-        }
-        Surface(
-            color = Color.White.copy(alpha = 0.1f),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(16.dp))
-        ) {
-            Text(
-                text = String.format(Locale.US, "%02d", value),
-                style = MaterialTheme.typography.headlineLarge.copy(
-                    fontFamily = JetBrainsMonoFamily,
-                    fontWeight = FontWeight.Bold
-                ),
-                color = Color.White,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-            )
-        }
-        IconButton(
-            onClick = {
-                val prev = if (value - step < 0) (maxValue / step) * step else value - step
-                onValueChange(prev)
-            },
-            modifier = Modifier.testTag("${tagPrefix}_minus")
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Remove,
-                contentDescription = "$label 감소",
-                tint = Color.White
-            )
         }
     }
 }
@@ -683,9 +644,10 @@ fun EarphoneStopwatchSection(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        val chrome = LocalFocusChromePalette.current
         Card(
             shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = ObsidianBg),
+            colors = CardDefaults.cardColors(containerColor = chrome.heroContainer),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("earphone_stopwatch_hero_card")
@@ -696,8 +658,8 @@ fun EarphoneStopwatchSection(
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                Color(0xFF13223F),
-                                ObsidianBg
+                                chrome.heroGradientStart,
+                                chrome.heroGradientEnd
                             )
                         )
                     )

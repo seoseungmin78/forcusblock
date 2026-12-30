@@ -87,10 +87,11 @@ import com.example.data.local.EarphoneAlarmEntity
 import com.example.service.EarphoneAlarmDecisionEngine
 import com.example.service.EarphoneAlarmPreviewPlayer
 import com.example.service.SystemRingtoneOption
+import com.example.ui.components.AlarmWheelTimePicker
 import com.example.ui.theme.CobaltLight
 import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.LocalFocusChromePalette
 import com.example.ui.theme.MintAccent
-import com.example.ui.theme.ObsidianBg
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -534,6 +535,20 @@ fun AlarmEditorScreen(
                                 Slider(
                                     value = volumePercent.toFloat(),
                                     onValueChange = { volumePercent = ((it / 5f).roundToInt() * 5).coerceIn(0, 100) },
+                                    onValueChangeFinished = {
+                                        if (volumePercent > 0) {
+                                            isPreviewPlaying = previewPlayer.playSoundPreview(
+                                                soundUriString = soundUri,
+                                                volumePercent = volumePercent,
+                                                earphoneOnly = earphoneOnly,
+                                                autoStopAfterMillis = 1_800L,
+                                                onAutoStop = { isPreviewPlaying = false }
+                                            )
+                                        } else {
+                                            previewPlayer.stopSoundPreview()
+                                            isPreviewPlaying = false
+                                        }
+                                    },
                                     valueRange = 0f..100f,
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -578,7 +593,14 @@ fun AlarmEditorScreen(
                                 }
                                 Switch(
                                     checked = vibrationEnabled,
-                                    onCheckedChange = { vibrationEnabled = it },
+                                    onCheckedChange = { enabled ->
+                                        vibrationEnabled = enabled
+                                        if (enabled) {
+                                            previewPlayer.previewVibration(vibrationPattern, vibrationIntensity)
+                                        } else {
+                                            previewPlayer.stopVibrationPreview()
+                                        }
+                                    },
                                     modifier = Modifier.testTag("alarm_toggle_vibration")
                                 )
                             }
@@ -598,7 +620,10 @@ fun AlarmEditorScreen(
                                         (1..4).forEach { level ->
                                             FilterChip(
                                                 selected = vibrationIntensity == level,
-                                                onClick = { vibrationIntensity = level },
+                                                onClick = {
+                                                    vibrationIntensity = level
+                                                    previewPlayer.previewVibration(vibrationPattern, level)
+                                                },
                                                 label = {
                                                     Text(
                                                         text = EarphoneAlarmDecisionEngine.intensityLabel(level),
@@ -624,7 +649,10 @@ fun AlarmEditorScreen(
                                         items(AlarmVibrationPattern.entries, key = { it.name }) { pat ->
                                             FilterChip(
                                                 selected = vibrationPattern == pat,
-                                                onClick = { vibrationPattern = pat },
+                                                onClick = {
+                                                    vibrationPattern = pat
+                                                    previewPlayer.previewVibration(pat, vibrationIntensity)
+                                                },
                                                 label = { Text(pat.displayName) },
                                                 modifier = Modifier.testTag("alarm_vib_pattern_${pat.name}")
                                             )
@@ -816,13 +844,12 @@ private fun ClockTimePickerHeroCard(
     onMinuteChange: (Int) -> Unit,
     onRepeatDaysChange: (Set<Int>) -> Unit
 ) {
-    val isPm = hour >= 12
-    val hour12 = EarphoneAlarmDecisionEngine.formatHour12(hour)
     val dayItems = listOf(1 to "월", 2 to "화", 3 to "수", 4 to "목", 5 to "금", 6 to "토", 7 to "일")
+    val chrome = LocalFocusChromePalette.current
 
     Card(
         shape = RoundedCornerShape(26.dp),
-        colors = CardDefaults.cardColors(containerColor = ObsidianBg),
+        colors = CardDefaults.cardColors(containerColor = chrome.heroContainer),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -831,8 +858,8 @@ private fun ClockTimePickerHeroCard(
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            Color(0xFF142442),
-                            ObsidianBg
+                            chrome.heroGradientStart,
+                            chrome.heroGradientEnd
                         )
                     )
                 )
@@ -840,93 +867,16 @@ private fun ClockTimePickerHeroCard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // AM/PM + Hour + Minute Stepper Clock
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // AM / PM Column
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    AmPmPill(
-                        label = "오전",
-                        selected = !isPm,
-                        onClick = { if (isPm) onHourChange(hour - 12) },
-                        testTag = "alarm_picker_am"
-                    )
-                    AmPmPill(
-                        label = "오후",
-                        selected = isPm,
-                        onClick = { if (!isPm) onHourChange(hour + 12) },
-                        testTag = "alarm_picker_pm"
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(18.dp))
-
-                // Hour Stepper
-                TimeDigitStepper(
-                    valueText = String.format(Locale.US, "%02d", hour12),
-                    contentDescPrefix = "시",
-                    onIncrement = { onHourChange(hour + 1) },
-                    onDecrement = { onHourChange(hour - 1) },
-                    upTestTag = "alarm_hour_up",
-                    downTestTag = "alarm_hour_down"
-                )
-
-                Text(
-                    text = ":",
-                    style = MaterialTheme.typography.displayLarge.copy(
-                        fontFamily = JetBrainsMonoFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 44.sp
-                    ),
-                    color = MintAccent,
-                    modifier = Modifier.padding(horizontal = 8.dp)
-                )
-
-                // Minute Stepper
-                TimeDigitStepper(
-                    valueText = String.format(Locale.US, "%02d", minute),
-                    contentDescPrefix = "분",
-                    onIncrement = { onMinuteChange(minute + 1) },
-                    onDecrement = { onMinuteChange(minute - 1) },
-                    upTestTag = "alarm_minute_up",
-                    downTestTag = "alarm_minute_down"
-                )
-            }
-
-            // Quick Minute Jump Chips (+5분, -5분, 00분, 30분)
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                listOf("-5분" to -5, "+5분" to 5, "00분" to 100, "30분" to 130).forEach { (lbl, delta) ->
-                    Surface(
-                        color = Color.White.copy(alpha = 0.08f),
-                        shape = RoundedCornerShape(999.dp),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable {
-                                when (delta) {
-                                    100 -> onMinuteChange(0)
-                                    130 -> onMinuteChange(30)
-                                    else -> onMinuteChange(minute + delta)
-                                }
-                            }
-                    ) {
-                        Text(
-                            text = lbl,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White.copy(alpha = 0.85f),
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                        )
-                    }
-                }
-            }
+            AlarmWheelTimePicker(
+                hour24 = hour,
+                minute = minute,
+                onTimeChange = { newHour, newMinute ->
+                    onHourChange(newHour)
+                    onMinuteChange(newMinute)
+                },
+                darkHeroStyle = true,
+                testTagPrefix = "alarm_picker"
+            )
 
             // Weekday Circular Repeat Buttons
             Column(

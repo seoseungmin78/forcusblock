@@ -58,9 +58,10 @@ import com.example.R
 import com.example.data.repository.InstalledAppsProvider
 import com.example.service.FocusRuleEvaluator
 import com.example.ui.components.CountdownArcGauge
+import com.example.ui.components.DurationWheelTimePicker
 import com.example.ui.components.EmergencyPassCard
 import com.example.ui.theme.JetBrainsMonoFamily
-import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.LocalFocusChromePalette
 import com.example.ui.theme.StrictAmber
 import com.example.ui.theme.StrictAmberLight
 import com.example.ui.viewmodel.FocusUiState
@@ -89,13 +90,15 @@ fun StrictModeScreen(
         )
     }
 
-    var selectedOptionIndex by rememberSaveable { mutableIntStateOf(0) }
+    var selectedOptionIndex by rememberSaveable { mutableIntStateOf(0) } // -1 means custom wheel/keypad duration
+    var customDurationMinutes by rememberSaveable { mutableIntStateOf(60) }
     var lockProfiles by rememberSaveable { mutableStateOf(true) }
     var lockQuickBlock by rememberSaveable { mutableStateOf(true) }
     var enforceMindfulPause by rememberSaveable { mutableStateOf(true) }
     var showConfirmDialog by remember { mutableStateOf(false) }
 
     val isLocked = uiState.isStrictModeLocked
+    val chrome = LocalFocusChromePalette.current
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -147,7 +150,7 @@ fun StrictModeScreen(
             item {
                 Card(
                     shape = RoundedCornerShape(26.dp),
-                    colors = CardDefaults.cardColors(containerColor = ObsidianBg),
+                    colors = CardDefaults.cardColors(containerColor = chrome.heroContainer),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Box(modifier = Modifier.fillMaxWidth()) {
@@ -164,8 +167,8 @@ fun StrictModeScreen(
                                 .background(
                                     Brush.verticalGradient(
                                         colors = listOf(
-                                            ObsidianBg.copy(alpha = 0.45f),
-                                            ObsidianBg.copy(alpha = 0.88f)
+                                            chrome.heroGradientStart.copy(alpha = 0.52f),
+                                            chrome.heroGradientEnd.copy(alpha = 0.90f)
                                         )
                                     )
                                 )
@@ -338,11 +341,29 @@ fun StrictModeScreen(
                             modifier = Modifier.padding(18.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            Text(
-                                text = "잠금 유지 시간",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "잠금 유지 시간",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = if (selectedOptionIndex == 2) {
+                                        "오늘 자정까지"
+                                    } else {
+                                        FocusRuleEvaluator.formatKoreanDuration(customDurationMinutes * 60_000L)
+                                    },
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontFamily = JetBrainsMonoFamily,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = MaterialTheme.colorScheme.tertiary
+                                )
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -350,7 +371,12 @@ fun StrictModeScreen(
                                 options.forEachIndexed { idx, opt ->
                                     FilterChip(
                                         selected = selectedOptionIndex == idx,
-                                        onClick = { selectedOptionIndex = idx },
+                                        onClick = {
+                                            selectedOptionIndex = idx
+                                            if (opt.hours > 0) {
+                                                customDurationMinutes = opt.hours * 60
+                                            }
+                                        },
                                         label = {
                                             Text(
                                                 text = opt.label,
@@ -368,6 +394,26 @@ fun StrictModeScreen(
                                     )
                                 }
                             }
+
+                            DurationWheelTimePicker(
+                                hours = customDurationMinutes / 60,
+                                minutes = customDurationMinutes % 60,
+                                seconds = 0,
+                                maxHours = 24,
+                                showSeconds = false,
+                                onDurationChange = { h, m, _ ->
+                                    val total = (h * 60 + m).coerceIn(5, 24 * 60)
+                                    customDurationMinutes = total
+                                    selectedOptionIndex = when (total) {
+                                        60 -> 0
+                                        180 -> 1
+                                        24 * 60 -> 3
+                                        else -> -1
+                                    }
+                                },
+                                darkHeroStyle = false,
+                                testTagPrefix = "strict_duration_picker"
+                            )
 
                             Button(
                                 onClick = { showConfirmDialog = true },
@@ -414,8 +460,11 @@ fun StrictModeScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        val opt = options[selectedOptionIndex]
-                        val durationMs = computeStrictDurationMillis(opt.hours)
+                        val durationMs = if (selectedOptionIndex in options.indices && options[selectedOptionIndex].hours == 0) {
+                            computeStrictDurationMillis(0)
+                        } else {
+                            customDurationMinutes.coerceAtLeast(5) * 60_000L
+                        }
                         onActivateStrictMode(
                             durationMs,
                             lockProfiles,

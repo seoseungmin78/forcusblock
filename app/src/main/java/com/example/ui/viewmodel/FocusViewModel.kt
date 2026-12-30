@@ -283,6 +283,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _stopwatchState = MutableStateFlow(StopwatchUiState())
     val stopwatchState: StateFlow<StopwatchUiState> = _stopwatchState.asStateFlow()
+    private var clockTickerJob: Job? = null
     private var stopwatchJob: Job? = null
     private var stopwatchBaseElapsedMs: Long = 0L
     private var stopwatchStartedAtRealtimeMs: Long = 0L
@@ -384,9 +385,15 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun wakeClockTicker() {
+        nowTicker.value = System.currentTimeMillis()
+        startClockTicker()
+    }
+
     private fun startClockTicker() {
-        viewModelScope.launch {
-            while (true) {
+        clockTickerJob?.cancel()
+        clockTickerJob = viewModelScope.launch {
+            while (isActive) {
                 val now = System.currentTimeMillis()
                 nowTicker.value = now
                 val quick = repository.getQuickBlockStateSnapshot()
@@ -610,6 +617,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         val durationMs = durationMinutes.coerceAtLeast(1) * 60_000L
         viewModelScope.launch {
             repository.startQuickBlock(durationMs, packages, mode)
+            wakeClockTicker()
             if (status.usageAccessGranted) {
                 FocusGuardForegroundService.start(app)
             }
@@ -965,6 +973,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
                 lockQuickBlock = lockQuickBlock,
                 enforceMindfulPause = enforceMindfulPause
             )
+            wakeClockTicker()
             snackbarMessage.value = "엄격 모드가 잠겼습니다. 타이머 종료 전까지 해제할 수 없습니다."
         }
     }
@@ -988,7 +997,13 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     fun updateFocusHomeTheme(homeTheme: FocusHomeTheme) {
         viewModelScope.launch {
             val current = repository.getAppPreferencesSnapshot()
-            repository.saveAppPreferences(current.copy(focusHomeTheme = homeTheme.name))
+            repository.saveAppPreferences(
+                current.copy(
+                    focusHomeTheme = homeTheme.name,
+                    colorTheme = com.example.ui.theme.defaultColorThemeFor(homeTheme).name,
+                    themeMode = com.example.ui.theme.defaultThemeModeFor(homeTheme).name
+                )
+            )
         }
     }
 
@@ -1088,6 +1103,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.savePomodoroState(startedPomodoro)
             repository.startQuickBlock(focusMs, packages, mode)
+            wakeClockTicker()
             if (status.usageAccessGranted) {
                 FocusGuardForegroundService.start(app)
             }
@@ -1156,6 +1172,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
             FocusStatusWidgetProvider.requestUpdate(app)
+            wakeClockTicker()
             snackbarMessage.value = "'$appName'을(를) ${cleanMin}분간 긴급 일시 해제했습니다. (${cooldownMin}분 쿨다운 적용)"
         }
     }
@@ -1178,7 +1195,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
             )
             repository.saveEarphoneTimerState(updated)
             EarphoneAlarmScheduler.scheduleTimer(app, endMs)
-            nowTicker.value = now
+            wakeClockTicker()
             val endStr = SimpleDateFormat("HH:mm", Locale.KOREA).format(Date(endMs))
             snackbarMessage.value = "이어폰 타이머 시작! (${FocusRuleEvaluator.formatKoreanDuration(cleanMs)} · $endStr 종료)"
         }
@@ -1217,7 +1234,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
             EarphoneAlarmScheduler.scheduleTimer(app, endMs)
-            nowTicker.value = now
+            wakeClockTicker()
         }
     }
 
@@ -1247,7 +1264,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 )
             }
-            nowTicker.value = now
+            wakeClockTicker()
             snackbarMessage.value = "타이머에 ${FocusRuleEvaluator.formatKoreanDuration(extraMillis)}을 추가했습니다."
         }
     }

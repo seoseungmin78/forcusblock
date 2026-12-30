@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.focusblock.kxzqmv"
     minSdk = 24
     targetSdk = 36
-    versionCode = 18
-    versionName = "2.2.2"
+    versionCode = 20
+    versionName = "2.3.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

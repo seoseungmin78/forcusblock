@@ -79,7 +79,7 @@ import com.example.service.WebsiteRuleEvaluator
 import com.example.ui.components.TopWebsitesBrowserSheet
 import com.example.ui.theme.CobaltLight
 import com.example.ui.theme.MintAccent
-import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.LocalFocusChromePalette
 import com.example.ui.viewmodel.FocusUiState
 
 @Composable
@@ -174,9 +174,10 @@ fun WebsitesScreen(
 
             // Hero DNS Firewall + Anti-Bypass Master Card
             item {
+                val chrome = LocalFocusChromePalette.current
                 Card(
                     shape = RoundedCornerShape(24.dp),
-                    colors = CardDefaults.cardColors(containerColor = ObsidianBg),
+                    colors = CardDefaults.cardColors(containerColor = chrome.heroContainer),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -185,8 +186,8 @@ fun WebsitesScreen(
                             .background(
                                 Brush.verticalGradient(
                                     listOf(
-                                        Color(0xFF14213D),
-                                        ObsidianBg
+                                        chrome.heroGradientStart,
+                                        chrome.heroGradientEnd
                                     )
                                 )
                             )

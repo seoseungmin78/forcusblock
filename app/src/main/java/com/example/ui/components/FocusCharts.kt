@@ -41,7 +41,7 @@ fun CountdownArcGauge(
 ) {
     val animatedProgress by animateFloatAsState(
         targetValue = progress.coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = 500),
+        animationSpec = tween(durationMillis = 150),
         label = "countdown_arc_progress"
     )
 

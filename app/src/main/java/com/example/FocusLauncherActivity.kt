@@ -120,7 +120,8 @@ class FocusLauncherActivity : ComponentActivity() {
             )
             FocusBlockTheme(
                 darkTheme = resolveDarkTheme(prefs.parsedThemeMode),
-                colorTheme = prefs.parsedColorTheme
+                colorTheme = prefs.parsedColorTheme,
+                focusHomeTheme = prefs.parsedFocusHomeTheme
             ) {
                 FocusLauncherScreen(
                     preferences = prefs,
