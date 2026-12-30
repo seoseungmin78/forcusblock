@@ -27,6 +27,10 @@ class EarphoneAlarmReceiver : BroadcastReceiver() {
                 }
             }
 
+            EarphoneAlarmScheduler.ACTION_EARPHONE_TIMER_TRIGGER -> {
+                EarphoneAlarmRingingService.startTimerRinging(context)
+            }
+
             Intent.ACTION_BOOT_COMPLETED,
             Intent.ACTION_MY_PACKAGE_REPLACED,
             Intent.ACTION_TIME_CHANGED,

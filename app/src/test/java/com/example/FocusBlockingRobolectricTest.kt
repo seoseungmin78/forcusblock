@@ -866,5 +866,52 @@ class FocusBlockingRobolectricTest {
         assertEquals(6, restoredCfg.chargingNightEndHour)
         assertEquals(60, restoredCfg.autoFocusDurationMinutes)
     }
+
+    @Test(timeout = 15_000)
+    fun earphoneTimer_roomV7PersistenceAutoRestoreAndScheduler_workOnApi36() = runBlocking {
+        val now = System.currentTimeMillis()
+        val endAt = now + 20 * 60_000L
+        val timer = com.example.data.local.EarphoneTimerStateEntity(
+            id = 1,
+            label = "시험 대비 집중 타이머",
+            totalDurationMillis = 20 * 60_000L,
+            endTimeMillis = endAt,
+            pausedRemainingMillis = 0L,
+            isRunning = true,
+            isPaused = false,
+            earphoneOnly = true,
+            ringInSilentOrVibrate = true,
+            vibrateWhenSoundSuppressed = false,
+            volumePercent = 65,
+            vibrationEnabled = true,
+            vibrationPattern = com.example.data.local.AlarmVibrationPattern.HEARTBEAT.name
+        )
+        app.repository.saveEarphoneTimerState(timer)
+        com.example.service.EarphoneAlarmScheduler.scheduleTimer(app, endAt)
+
+        val stored = app.repository.getEarphoneTimerStateSnapshot()
+        assertEquals("시험 대비 집중 타이머", stored.label)
+        assertTrue(stored.isCurrentlyRunning(now + 1000L))
+        assertEquals(65, stored.volumePercent)
+        assertFalse(stored.vibrateWhenSoundSuppressed)
+
+        // Save automatic snapshot & simulate clean DB recovery on update
+        com.example.service.FocusSettingsBackupManager.saveAutoSnapshot(app, app.repository)
+        AppDatabase.resetForTesting()
+        app.getDatabasePath("focus_block.db").delete()
+
+        val freshRepo = com.example.data.repository.FocusRepository(AppDatabase.getInstance(app).focusDao())
+        val restored = com.example.service.FocusSettingsBackupManager.verifyAndAutoRestoreIfNeeded(app, freshRepo)
+        assertTrue("Snapshot containing Earphone Timer prefs must auto-restore", restored)
+
+        val restoredTimer = freshRepo.getEarphoneTimerStateSnapshot()
+        assertEquals("시험 대비 집중 타이머", restoredTimer.label)
+        assertEquals(20 * 60_000L, restoredTimer.totalDurationMillis)
+        assertEquals(65, restoredTimer.volumePercent)
+        assertFalse(restoredTimer.vibrateWhenSoundSuppressed)
+        assertEquals(com.example.data.local.AlarmVibrationPattern.HEARTBEAT.name, restoredTimer.vibrationPattern)
+
+        com.example.service.EarphoneAlarmScheduler.cancelTimer(app)
+    }
 }
 

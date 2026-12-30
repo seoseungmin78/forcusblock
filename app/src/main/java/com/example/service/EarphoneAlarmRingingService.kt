@@ -46,7 +46,9 @@ data class ActiveRingingAlarmState(
     val snoozeMinutes: Int,
     val isSoundPlaying: Boolean,
     val isVibrating: Boolean,
-    val statusBadgeText: String
+    val statusBadgeText: String,
+    val isTimer: Boolean = false,
+    val timerSummaryText: String = ""
 )
 
 /**
@@ -127,6 +129,41 @@ class EarphoneAlarmRingingService : Service() {
                 return START_NOT_STICKY
             }
 
+            ACTION_EXTEND_TIMER_1M -> {
+                serviceScope.launch {
+                    val app = applicationContext as FocusBlockApp
+                    val current = app.repository.getEarphoneTimerStateSnapshot()
+                    val now = System.currentTimeMillis()
+                    val extraMs = 60_000L
+                    val updated = current.copy(
+                        isRunning = true,
+                        isPaused = false,
+                        totalDurationMillis = extraMs,
+                        endTimeMillis = now + extraMs,
+                        pausedRemainingMillis = 0L
+                    )
+                    app.repository.saveEarphoneTimerState(updated)
+                    EarphoneAlarmScheduler.scheduleTimer(this@EarphoneAlarmRingingService, updated.endTimeMillis)
+                    stopRingingAndSelf()
+                }
+                return START_NOT_STICKY
+            }
+
+            ACTION_START_TIMER_RINGING -> {
+                ensureNotificationChannel()
+                val bootstrapNotification = buildRingingNotification(
+                    alarmId = com.example.data.local.EarphoneTimerStateEntity.SYNTHETIC_TIMER_ALARM_ID,
+                    title = "포커스블록 이어폰 타이머",
+                    body = "타이머 알림 조건을 확인하고 있습니다…",
+                    snoozeMinutes = 1,
+                    isTimer = true
+                )
+                startForegroundCompat(bootstrapNotification)
+                serviceScope.launch {
+                    handleTimerTrigger()
+                }
+            }
+
             else -> {
                 val alarmId = intent?.getLongExtra(EarphoneAlarmScheduler.EXTRA_ALARM_ID, -1L) ?: -1L
                 val isSnooze = intent?.getBooleanExtra(EarphoneAlarmScheduler.EXTRA_IS_SNOOZE, false) ?: false
@@ -139,7 +176,8 @@ class EarphoneAlarmRingingService : Service() {
                     alarmId = alarmId,
                     title = "포커스블록 이어폰 알람",
                     body = "알람 조건을 확인하고 있습니다…",
-                    snoozeMinutes = 5
+                    snoozeMinutes = 5,
+                    isTimer = false
                 )
                 startForegroundCompat(bootstrapNotification)
                 serviceScope.launch {
@@ -150,6 +188,29 @@ class EarphoneAlarmRingingService : Service() {
         return START_NOT_STICKY
     }
 
+    private suspend fun handleTimerTrigger() {
+        val app = applicationContext as FocusBlockApp
+        val timer = app.repository.getEarphoneTimerStateSnapshot()
+        // Mark timer completed in DB so UI returns to ready state cleanly
+        if (timer.isRunning || timer.isPaused) {
+            app.repository.saveEarphoneTimerState(
+                timer.copy(
+                    isRunning = false,
+                    isPaused = false,
+                    endTimeMillis = 0L,
+                    pausedRemainingMillis = 0L
+                )
+            )
+        }
+        val syntheticAlarm = timer.toSyntheticAlarmEntity()
+        val summary = FocusRuleEvaluator.formatKoreanDuration(timer.totalDurationMillis)
+        startRingingWithAlarm(
+            alarm = syntheticAlarm,
+            isTimer = true,
+            timerSummaryText = "$summary 타이머 완료"
+        )
+    }
+
     private suspend fun handleAlarmTrigger(alarmId: Long, isSnooze: Boolean) {
         val app = applicationContext as FocusBlockApp
         val alarm = app.repository.getEarphoneAlarmById(alarmId)
@@ -157,9 +218,6 @@ class EarphoneAlarmRingingService : Service() {
             stopRingingAndSelf()
             return
         }
-        currentAlarm = alarm
-        isAudioFocusLost = false
-
         if (!isSnooze) {
             if (alarm.repeatDays.isEmpty()) {
                 app.repository.setEarphoneAlarmEnabled(alarm.id, false)
@@ -167,6 +225,16 @@ class EarphoneAlarmRingingService : Service() {
                 EarphoneAlarmScheduler.scheduleAlarm(this, alarm)
             }
         }
+        startRingingWithAlarm(alarm = alarm, isTimer = false, timerSummaryText = "")
+    }
+
+    private fun startRingingWithAlarm(
+        alarm: EarphoneAlarmEntity,
+        isTimer: Boolean,
+        timerSummaryText: String
+    ) {
+        currentAlarm = alarm
+        isAudioFocusLost = false
 
         registerBecomingNoisyReceiver()
 
@@ -178,8 +246,8 @@ class EarphoneAlarmRingingService : Service() {
             isInCall = audioEnv.isInCall
         )
 
-        val displayLabel = alarm.label.ifBlank { "이어폰 알람" }
-        val displaySound = alarm.soundTitle.ifBlank { "기본 알람음" }
+        val displayLabel = alarm.label.ifBlank { if (isTimer) "이어폰 타이머" else "이어폰 알람" }
+        val displaySound = alarm.soundTitle.ifBlank { if (isTimer) "기본 타이머음" else "기본 알람음" }
 
         stopPlaybackOnly()
         var soundStarted = false
@@ -202,15 +270,23 @@ class EarphoneAlarmRingingService : Service() {
             snoozeMinutes = alarm.snoozeMinutes,
             isSoundPlaying = soundStarted,
             isVibrating = decision.shouldVibrate,
-            statusBadgeText = decision.statusBadgeText
+            statusBadgeText = decision.statusBadgeText,
+            isTimer = isTimer,
+            timerSummaryText = timerSummaryText
         )
         _activeAlarmStateFlow.value = activeState
 
+        val notificationTitle = if (isTimer) {
+            "$displayLabel · 종료됨"
+        } else {
+            "$displayLabel · ${EarphoneAlarmDecisionEngine.formatFullKoreanTime(alarm.hour, alarm.minute)}"
+        }
         val liveNotification = buildRingingNotification(
             alarmId = alarm.id,
-            title = "$displayLabel · ${EarphoneAlarmDecisionEngine.formatFullKoreanTime(alarm.hour, alarm.minute)}",
+            title = notificationTitle,
             body = decision.statusBadgeText,
-            snoozeMinutes = alarm.snoozeMinutes
+            snoozeMinutes = alarm.snoozeMinutes,
+            isTimer = isTimer
         )
         startForegroundCompat(liveNotification)
 
@@ -566,7 +642,8 @@ class EarphoneAlarmRingingService : Service() {
         alarmId: Long,
         title: String,
         body: String,
-        snoozeMinutes: Int
+        snoozeMinutes: Int,
+        isTimer: Boolean = false
     ): Notification {
         val fullScreenIntent = PendingIntent.getActivity(
             this,
@@ -597,9 +674,19 @@ class EarphoneAlarmRingingService : Service() {
             .setAutoCancel(false)
             .setFullScreenIntent(fullScreenIntent, true)
             .setContentIntent(fullScreenIntent)
-            .addAction(0, "알람 끄기", dismissPending)
+            .addAction(0, if (isTimer) "타이머 끄기" else "알람 끄기", dismissPending)
 
-        if (snoozeMinutes > 0) {
+        if (isTimer) {
+            val extendPending = PendingIntent.getService(
+                this,
+                9004,
+                Intent(this, EarphoneAlarmRingingService::class.java).apply {
+                    action = ACTION_EXTEND_TIMER_1M
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(0, "+1분 연장", extendPending)
+        } else if (snoozeMinutes > 0) {
             val snoozePending = PendingIntent.getService(
                 this,
                 9003,
@@ -631,6 +718,8 @@ class EarphoneAlarmRingingService : Service() {
 
         const val ACTION_DISMISS = "com.aistudio.focusblock.ACTION_ALARM_DISMISS"
         const val ACTION_SNOOZE = "com.aistudio.focusblock.ACTION_ALARM_SNOOZE"
+        const val ACTION_START_TIMER_RINGING = "com.aistudio.focusblock.ACTION_TIMER_RINGING"
+        const val ACTION_EXTEND_TIMER_1M = "com.aistudio.focusblock.ACTION_TIMER_EXTEND_1M"
         const val EXTRA_SNOOZE_MINUTES = "extra_snooze_minutes"
 
         private val _activeAlarmStateFlow = MutableStateFlow<ActiveRingingAlarmState?>(null)
@@ -642,6 +731,20 @@ class EarphoneAlarmRingingService : Service() {
                 putExtra(EarphoneAlarmScheduler.EXTRA_IS_SNOOZE, isSnooze)
             }
             ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun startTimerRinging(context: Context) {
+            val intent = Intent(context, EarphoneAlarmRingingService::class.java).apply {
+                action = ACTION_START_TIMER_RINGING
+            }
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun extendTimerOneMinute(context: Context) {
+            val intent = Intent(context, EarphoneAlarmRingingService::class.java).apply {
+                action = ACTION_EXTEND_TIMER_1M
+            }
+            runCatching { context.startService(intent) }
         }
 
         fun dismiss(context: Context) {

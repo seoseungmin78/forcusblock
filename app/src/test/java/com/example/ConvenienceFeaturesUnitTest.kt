@@ -237,4 +237,66 @@ class ConvenienceFeaturesUnitTest {
         assertTrue("Transport folder should include Naver Map", byName["교통 · 지도 · 생활"]?.apps?.any { it.packageName == "com.nhn.android.nmap" } == true)
         assertNull("Chrome is already folderized so Util folder should not be suggested", byName["유틸 · 도구"])
     }
+
+    @Test
+    fun earphoneTimer_stateMathAndDecisionEngine_workCorrectly() {
+        val t0 = 1_700_000_000_000L
+        val timer = com.example.data.local.EarphoneTimerStateEntity(
+            label = "독서실 낮잠",
+            totalDurationMillis = 15 * 60_000L,
+            endTimeMillis = t0 + 15 * 60_000L,
+            isRunning = true,
+            earphoneOnly = true,
+            ringInSilentOrVibrate = true,
+            vibrateWhenSoundSuppressed = true,
+            volumePercent = 80,
+            vibrationEnabled = true
+        )
+
+        assertTrue(timer.isCurrentlyRunning(t0 + 5 * 60_000L))
+        assertEquals(10 * 60_000L, timer.remainingMillis(t0 + 5 * 60_000L))
+        assertEquals(10f / 15f, timer.progress(t0 + 5 * 60_000L), 0.001f)
+        assertFalse(timer.isCurrentlyRunning(t0 + 15 * 60_000L))
+
+        val synthetic = timer.toSyntheticAlarmEntity()
+        // Connected earphones in silent mode -> plays through earphone-only media stream
+        val withEarphone = com.example.service.EarphoneAlarmDecisionEngine.evaluateAlarmOutput(
+            alarm = synthetic,
+            isEarphoneConnected = true,
+            ringerMode = com.example.service.RingerModeState.SILENT,
+            isInCall = false
+        )
+        assertTrue(withEarphone.shouldPlaySound)
+        assertTrue(withEarphone.useEarphoneOnlyMediaStream)
+        assertTrue(withEarphone.shouldVibrate)
+
+        // Unplugged earphones -> sound suppressed, fallback vibration active
+        val unplugged = com.example.service.EarphoneAlarmDecisionEngine.evaluateAlarmOutput(
+            alarm = synthetic,
+            isEarphoneConnected = false,
+            ringerMode = com.example.service.RingerModeState.NORMAL,
+            isInCall = false
+        )
+        assertFalse(unplugged.shouldPlaySound)
+        assertTrue(unplugged.suppressedByUnpluggedEarphone)
+        assertTrue(unplugged.shouldVibrate)
+
+        // Active phone call -> both sound & vibration paused
+        val inCall = com.example.service.EarphoneAlarmDecisionEngine.evaluateAlarmOutput(
+            alarm = synthetic,
+            isEarphoneConnected = true,
+            ringerMode = com.example.service.RingerModeState.NORMAL,
+            isInCall = true
+        )
+        assertFalse(inCall.shouldPlaySound)
+        assertFalse(inCall.shouldVibrate)
+        assertTrue(inCall.suppressedByActiveCall)
+    }
+
+    @Test
+    fun stopwatchFormat_formatsCentisecondsCleanly() {
+        assertEquals("00:00.00", com.example.ui.components.formatStopwatchMillis(0L))
+        assertEquals("01:05.37", com.example.ui.components.formatStopwatchMillis(65_374L))
+        assertEquals("12:34.99", com.example.ui.components.formatStopwatchMillis((12 * 60 + 34) * 1000L + 995L))
+    }
 }

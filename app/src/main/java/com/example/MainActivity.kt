@@ -121,6 +121,7 @@ private fun FocusBlockAppShell(
     viewModel: FocusViewModel = viewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val stopwatchState by viewModel.stopwatchState.collectAsStateWithLifecycle()
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: ROUTE_HOME
@@ -547,7 +548,18 @@ private fun FocusBlockAppShell(
                                 onDeleteAlarm = viewModel::deleteEarphoneAlarm,
                                 onTestRingAlarm = viewModel::testRingEarphoneAlarm,
                                 onOpenExactAlarmSettings = openExactAlarmSettings,
-                                onUpdateContextTriggers = viewModel::updateContextTriggerConfig
+                                onUpdateContextTriggers = viewModel::updateContextTriggerConfig,
+                                stopwatchState = stopwatchState,
+                                onStartTimer = viewModel::startEarphoneTimer,
+                                onPauseTimer = viewModel::pauseEarphoneTimer,
+                                onResumeTimer = viewModel::resumeEarphoneTimer,
+                                onAddTimerTime = viewModel::addTimeToEarphoneTimer,
+                                onResetTimer = viewModel::resetEarphoneTimer,
+                                onUpdateTimerPrefs = viewModel::updateEarphoneTimerPrefs,
+                                onTestRingTimer = viewModel::testRingEarphoneTimer,
+                                onToggleStopwatch = viewModel::toggleStopwatch,
+                                onRecordStopwatchLap = viewModel::recordStopwatchLap,
+                                onResetStopwatch = viewModel::resetStopwatch
                             )
                         }
                         composable(ROUTE_WEBSITES) {
@@ -574,7 +586,18 @@ private fun FocusBlockAppShell(
                                 onToggleAlarm = viewModel::toggleEarphoneAlarm,
                                 onDeleteAlarm = viewModel::deleteEarphoneAlarm,
                                 onTestRingAlarm = viewModel::testRingEarphoneAlarm,
-                                onOpenExactAlarmSettings = openExactAlarmSettings
+                                onOpenExactAlarmSettings = openExactAlarmSettings,
+                                stopwatchState = stopwatchState,
+                                onStartTimer = viewModel::startEarphoneTimer,
+                                onPauseTimer = viewModel::pauseEarphoneTimer,
+                                onResumeTimer = viewModel::resumeEarphoneTimer,
+                                onAddTimerTime = viewModel::addTimeToEarphoneTimer,
+                                onResetTimer = viewModel::resetEarphoneTimer,
+                                onUpdateTimerPrefs = viewModel::updateEarphoneTimerPrefs,
+                                onTestRingTimer = viewModel::testRingEarphoneTimer,
+                                onToggleStopwatch = viewModel::toggleStopwatch,
+                                onRecordStopwatchLap = viewModel::recordStopwatchLap,
+                                onResetStopwatch = viewModel::resetStopwatch
                             )
                         }
                         composable(

@@ -189,4 +189,14 @@ interface FocusDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveEmergencyPassState(state: EmergencyPassEntity)
+
+    // Earphone Timer State & Preferences
+    @Query("SELECT * FROM earphone_timer_state WHERE id = 1")
+    fun observeEarphoneTimerState(): Flow<EarphoneTimerStateEntity?>
+
+    @Query("SELECT * FROM earphone_timer_state WHERE id = 1")
+    suspend fun getEarphoneTimerState(): EarphoneTimerStateEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveEarphoneTimerState(state: EarphoneTimerStateEntity)
 }

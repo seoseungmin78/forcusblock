@@ -12,6 +12,7 @@ import com.example.data.local.BlockTriggerType
 import com.example.data.local.BlockedWebsiteEntity
 import com.example.data.local.ContextTriggerConfigEntity
 import com.example.data.local.EarphoneAlarmEntity
+import com.example.data.local.EarphoneTimerStateEntity
 import com.example.data.local.FocusHomeTheme
 import com.example.data.local.GlobalAllowlistEntity
 import com.example.data.local.HomeFolderEntity
@@ -32,7 +33,8 @@ data class SettingsBackupSummary(
     val alarmsCount: Int,
     val homeFoldersCount: Int = 0,
     val hasContextTriggers: Boolean = false,
-    val hasCustomPreferences: Boolean = false
+    val hasCustomPreferences: Boolean = false,
+    val hasCustomTimerPrefs: Boolean = false
 ) {
     val hasAnyUserSettings: Boolean
         get() = quickBlockAppsCount > 0 ||
@@ -41,7 +43,8 @@ data class SettingsBackupSummary(
             alarmsCount > 0 ||
             homeFoldersCount > 0 ||
             hasContextTriggers ||
-            hasCustomPreferences
+            hasCustomPreferences ||
+            hasCustomTimerPrefs
 }
 
 /**
@@ -148,7 +151,21 @@ object FocusSettingsBackupManager {
             return true
         }
         if (repository.getContextTriggerConfigSnapshot().hasAnyTriggerEnabled) return true
+        val timer = repository.getEarphoneTimerStateSnapshot()
+        if (isCustomTimerPrefs(timer)) return true
         return false
+    }
+
+    private fun isCustomTimerPrefs(timer: EarphoneTimerStateEntity): Boolean {
+        val def = EarphoneTimerStateEntity()
+        return timer.label != def.label ||
+            timer.totalDurationMillis != def.totalDurationMillis ||
+            timer.earphoneOnly != def.earphoneOnly ||
+            timer.ringInSilentOrVibrate != def.ringInSilentOrVibrate ||
+            timer.vibrateWhenSoundSuppressed != def.vibrateWhenSoundSuppressed ||
+            timer.volumePercent != def.volumePercent ||
+            timer.vibrationEnabled != def.vibrationEnabled ||
+            timer.vibrationPattern != def.vibrationPattern
     }
 
     suspend fun exportToJson(repository: FocusRepository): Pair<String, SettingsBackupSummary> {
@@ -161,6 +178,7 @@ object FocusSettingsBackupManager {
         val appPrefs = repository.getAppPreferencesSnapshot()
         val homeFolders = repository.getAllHomeFolders()
         val contextTriggers = repository.getContextTriggerConfigSnapshot()
+        val earphoneTimer = repository.getEarphoneTimerStateSnapshot()
 
         val root = JSONObject().apply {
             put("app", "FocusBlock")
@@ -299,6 +317,20 @@ object FocusSettingsBackupManager {
                     put("autoFocusDurationMinutes", contextTriggers.autoFocusDurationMinutes)
                 }
             )
+
+            put(
+                "earphoneTimerPrefs",
+                JSONObject().apply {
+                    put("label", earphoneTimer.label)
+                    put("totalDurationMillis", earphoneTimer.totalDurationMillis)
+                    put("earphoneOnly", earphoneTimer.earphoneOnly)
+                    put("ringInSilentOrVibrate", earphoneTimer.ringInSilentOrVibrate)
+                    put("vibrateWhenSoundSuppressed", earphoneTimer.vibrateWhenSoundSuppressed)
+                    put("volumePercent", earphoneTimer.volumePercent)
+                    put("vibrationEnabled", earphoneTimer.vibrationEnabled)
+                    put("vibrationPattern", earphoneTimer.vibrationPattern)
+                }
+            )
         }
 
         val summary = SettingsBackupSummary(
@@ -311,7 +343,8 @@ object FocusSettingsBackupManager {
             hasContextTriggers = contextTriggers.hasAnyTriggerEnabled,
             hasCustomPreferences = appPrefs.themeMode != AppThemeMode.SYSTEM.name ||
                 appPrefs.colorTheme != AppColorTheme.COBALT.name ||
-                appPrefs.focusHomeTheme != FocusHomeTheme.MIDNIGHT.name
+                appPrefs.focusHomeTheme != FocusHomeTheme.MIDNIGHT.name,
+            hasCustomTimerPrefs = isCustomTimerPrefs(earphoneTimer)
         )
         return root.toString(2) to summary
     }
@@ -470,6 +503,25 @@ object FocusSettingsBackupManager {
             null
         }
 
+        val timerObj = root.optJSONObject("earphoneTimerPrefs")
+        val restoredTimer = if (timerObj != null) {
+            EarphoneTimerStateEntity(
+                id = 1,
+                label = timerObj.optString("label", ""),
+                totalDurationMillis = timerObj.optLong("totalDurationMillis", 10 * 60_000L).coerceAtLeast(1_000L),
+                earphoneOnly = timerObj.optBoolean("earphoneOnly", true),
+                ringInSilentOrVibrate = timerObj.optBoolean("ringInSilentOrVibrate", false),
+                vibrateWhenSoundSuppressed = timerObj.optBoolean("vibrateWhenSoundSuppressed", true),
+                volumePercent = timerObj.optInt("volumePercent", 80).coerceIn(0, 100),
+                vibrationEnabled = timerObj.optBoolean("vibrationEnabled", true),
+                vibrationPattern = AlarmVibrationPattern.fromStored(
+                    timerObj.optString("vibrationPattern", AlarmVibrationPattern.DEFAULT.name)
+                ).name
+            )
+        } else {
+            null
+        }
+
         repository.restoreAllFromBackup(
             quickBlock = restoredQuick,
             globalAllowlist = restoredAllowlist,
@@ -479,7 +531,8 @@ object FocusSettingsBackupManager {
             earphoneAlarms = restoredAlarms,
             appPreferences = restoredPrefs,
             homeFolders = restoredFolders,
-            contextTriggerConfig = restoredTriggers
+            contextTriggerConfig = restoredTriggers,
+            earphoneTimerState = restoredTimer
         )
 
         return SettingsBackupSummary(
@@ -494,7 +547,8 @@ object FocusSettingsBackupManager {
                 restoredPrefs.themeMode != AppThemeMode.SYSTEM.name ||
                     restoredPrefs.colorTheme != AppColorTheme.COBALT.name ||
                     restoredPrefs.focusHomeTheme != FocusHomeTheme.MIDNIGHT.name
-                )
+                ),
+            hasCustomTimerPrefs = restoredTimer != null && isCustomTimerPrefs(restoredTimer)
         )
     }
 }

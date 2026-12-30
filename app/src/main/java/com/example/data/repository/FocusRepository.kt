@@ -7,6 +7,7 @@ import com.example.data.local.BlockProfileEntity
 import com.example.data.local.BlockedWebsiteEntity
 import com.example.data.local.ContextTriggerConfigEntity
 import com.example.data.local.EarphoneAlarmEntity
+import com.example.data.local.EarphoneTimerStateEntity
 import com.example.data.local.EmergencyPassEntity
 import com.example.data.local.FocusDao
 import com.example.data.local.GlobalAllowlistEntity
@@ -57,6 +58,9 @@ class FocusRepository(private val dao: FocusDao) {
 
     val emergencyPassState: Flow<EmergencyPassEntity> =
         dao.observeEmergencyPassState().map { it ?: EmergencyPassEntity() }
+
+    val earphoneTimerState: Flow<EarphoneTimerStateEntity> =
+        dao.observeEarphoneTimerState().map { it ?: EarphoneTimerStateEntity() }
 
     fun observeLastSevenDaysEvents(): Flow<List<BlockEventEntity>> {
         val cal = Calendar.getInstance().apply {
@@ -326,6 +330,13 @@ class FocusRepository(private val dao: FocusDao) {
         dao.saveEmergencyPassState(state.copy(id = 1))
     }
 
+    suspend fun getEarphoneTimerStateSnapshot(): EarphoneTimerStateEntity =
+        dao.getEarphoneTimerState() ?: EarphoneTimerStateEntity()
+
+    suspend fun saveEarphoneTimerState(state: EarphoneTimerStateEntity) {
+        dao.saveEarphoneTimerState(state.copy(id = 1))
+    }
+
     suspend fun restoreAllFromBackup(
         quickBlock: QuickBlockStateEntity,
         globalAllowlist: GlobalAllowlistEntity,
@@ -335,7 +346,8 @@ class FocusRepository(private val dao: FocusDao) {
         earphoneAlarms: List<EarphoneAlarmEntity>,
         appPreferences: AppPreferencesEntity? = null,
         homeFolders: List<HomeFolderEntity>? = null,
-        contextTriggerConfig: ContextTriggerConfigEntity? = null
+        contextTriggerConfig: ContextTriggerConfigEntity? = null,
+        earphoneTimerState: EarphoneTimerStateEntity? = null
     ) {
         dao.saveQuickBlockState(quickBlock.copy(id = 1))
         dao.saveGlobalAllowlist(globalAllowlist.copy(id = 1, defaultsInitialized = true))
@@ -369,6 +381,10 @@ class FocusRepository(private val dao: FocusDao) {
 
         if (contextTriggerConfig != null) {
             dao.saveContextTriggerConfig(contextTriggerConfig.copy(id = 1))
+        }
+
+        if (earphoneTimerState != null) {
+            dao.saveEarphoneTimerState(earphoneTimerState.copy(id = 1))
         }
     }
 }

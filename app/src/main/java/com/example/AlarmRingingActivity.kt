@@ -31,11 +31,12 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.AlarmOff
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Snooze
-import androidx.compose.material.icons.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -122,7 +123,9 @@ class AlarmRingingActivity : ComponentActivity() {
                         finish()
                     },
                     onSnooze = {
-                        if (displayState.alarmId > 0L && displayState.snoozeMinutes > 0) {
+                        if (displayState.isTimer) {
+                            EarphoneAlarmRingingService.extendTimerOneMinute(this)
+                        } else if (displayState.alarmId > 0L && displayState.snoozeMinutes > 0) {
                             EarphoneAlarmRingingService.snooze(
                                 context = this,
                                 alarmId = displayState.alarmId,
@@ -201,7 +204,7 @@ private fun AlarmRingingScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
-                        imageVector = if (state.isSoundPlaying) Icons.Rounded.Headphones else Icons.Rounded.VolumeOff,
+                        imageVector = if (state.isSoundPlaying) Icons.Rounded.Headphones else Icons.AutoMirrored.Rounded.VolumeOff,
                         contentDescription = null,
                         tint = accent,
                         modifier = Modifier.size(18.dp)
@@ -230,7 +233,7 @@ private fun AlarmRingingScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Headphones,
+                        imageVector = if (state.isTimer) Icons.Rounded.Timer else Icons.Rounded.Headphones,
                         contentDescription = null,
                         tint = accent,
                         modifier = Modifier.size(46.dp)
@@ -238,13 +241,21 @@ private fun AlarmRingingScreen(
                 }
 
                 Text(
-                    text = EarphoneAlarmDecisionEngine.formatAmPm(state.hour),
+                    text = if (state.isTimer) {
+                        state.timerSummaryText.ifBlank { "타이머 종료" }
+                    } else {
+                        EarphoneAlarmDecisionEngine.formatAmPm(state.hour)
+                    },
                     style = MaterialTheme.typography.titleLarge,
                     color = CobaltLight,
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    text = EarphoneAlarmDecisionEngine.formatTime12Digits(state.hour, state.minute),
+                    text = if (state.isTimer) {
+                        "00:00"
+                    } else {
+                        EarphoneAlarmDecisionEngine.formatTime12Digits(state.hour, state.minute)
+                    },
                     style = MaterialTheme.typography.displayLarge.copy(
                         fontFamily = JetBrainsMonoFamily,
                         fontWeight = FontWeight.Bold,
@@ -302,13 +313,13 @@ private fun AlarmRingingScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "알람 끄기",
+                        text = if (state.isTimer) "타이머 끄기" else "알람 끄기",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
                 }
 
-                if (state.snoozeMinutes > 0) {
+                if (state.isTimer || state.snoozeMinutes > 0) {
                     OutlinedButton(
                         onClick = onSnooze,
                         shape = RoundedCornerShape(18.dp),
@@ -322,14 +333,14 @@ private fun AlarmRingingScreen(
                             .testTag("alarm_ringing_snooze_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Snooze,
+                            imageVector = if (state.isTimer) Icons.Rounded.Timer else Icons.Rounded.Snooze,
                             contentDescription = null,
                             tint = Color.White,
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "${state.snoozeMinutes}분 뒤 다시 울림",
+                            text = if (state.isTimer) "+1분 추가 연장" else "${state.snoozeMinutes}분 뒤 다시 울림",
                             style = MaterialTheme.typography.titleSmall,
                             color = Color.White,
                             fontWeight = FontWeight.SemiBold

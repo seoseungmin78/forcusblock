@@ -59,12 +59,14 @@ import com.example.data.local.BlockProfileEntity
 import com.example.data.local.BlockTriggerType
 import com.example.data.local.ContextTriggerConfigEntity
 import com.example.data.local.EarphoneAlarmEntity
+import com.example.data.local.EarphoneTimerStateEntity
 import com.example.data.repository.InstalledAppsProvider
 import com.example.service.FocusRuleEvaluator
 import com.example.ui.components.AppIconView
 import com.example.ui.components.ContextTriggersCard
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.viewmodel.FocusUiState
+import com.example.ui.viewmodel.StopwatchUiState
 
 private data class ProfileStarterTemplate(
     val title: String,
@@ -87,6 +89,17 @@ fun SchedulesScreen(
     onTestRingAlarm: (EarphoneAlarmEntity) -> Unit,
     onOpenExactAlarmSettings: () -> Unit,
     onUpdateContextTriggers: (ContextTriggerConfigEntity) -> Unit = {},
+    stopwatchState: StopwatchUiState = StopwatchUiState(),
+    onStartTimer: (Long, String) -> Unit = { _, _ -> },
+    onPauseTimer: () -> Unit = {},
+    onResumeTimer: () -> Unit = {},
+    onAddTimerTime: (Long) -> Unit = {},
+    onResetTimer: () -> Unit = {},
+    onUpdateTimerPrefs: (EarphoneTimerStateEntity) -> Unit = {},
+    onTestRingTimer: () -> Unit = {},
+    onToggleStopwatch: () -> Unit = {},
+    onRecordStopwatchLap: () -> Unit = {},
+    onResetStopwatch: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedSection by rememberSaveable { mutableIntStateOf(0) }
@@ -171,7 +184,7 @@ fun SchedulesScreen(
                     text = if (selectedSection == 0) {
                         stringResource(R.string.schedules_title)
                     } else {
-                        "이어폰 알람"
+                        "이어폰 알람 · 타이머"
                     },
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold
@@ -180,7 +193,7 @@ fun SchedulesScreen(
                     text = if (selectedSection == 0) {
                         stringResource(R.string.schedules_subtitle)
                     } else {
-                        "이어폰 연결과 무음·진동 모드에 따라 안전하게 울리는 전용 알람"
+                        "이어폰 연결과 무음·진동 모드에 따라 안전하게 울리는 알람·타이머·스톱워치"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -226,8 +239,13 @@ fun SchedulesScreen(
                     },
                     modifier = Modifier.testTag("schedules_segment_alarms")
                 ) {
+                    val hasActiveTimer = uiState.earphoneTimer.isCurrentlyRunning(uiState.nowMillis)
                     Text(
-                        text = "이어폰 알람 (${uiState.earphoneAlarms.size})",
+                        text = if (hasActiveTimer) {
+                            "이어폰 알람·타이머 ●"
+                        } else {
+                            "이어폰 알람·타이머"
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -244,6 +262,17 @@ fun SchedulesScreen(
                 onDeleteAlarm = onDeleteAlarm,
                 onTestRingAlarm = onTestRingAlarm,
                 onOpenExactAlarmSettings = onOpenExactAlarmSettings,
+                stopwatchState = stopwatchState,
+                onStartTimer = onStartTimer,
+                onPauseTimer = onPauseTimer,
+                onResumeTimer = onResumeTimer,
+                onAddTimerTime = onAddTimerTime,
+                onResetTimer = onResetTimer,
+                onUpdateTimerPrefs = onUpdateTimerPrefs,
+                onTestRingTimer = onTestRingTimer,
+                onToggleStopwatch = onToggleStopwatch,
+                onRecordStopwatchLap = onRecordStopwatchLap,
+                onResetStopwatch = onResetStopwatch,
                 showHeader = false,
                 modifier = Modifier
                     .weight(1f)

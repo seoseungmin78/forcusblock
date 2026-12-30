@@ -14,7 +14,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 class FocusBlockApp : Application() {
@@ -66,6 +68,17 @@ class FocusBlockApp : Application() {
             }
 
             // Continuously mirror any manual setting change to focus_settings_snapshot.json
+            val timerPrefsFlow = repository.earphoneTimerState
+                .map {
+                    it.copy(
+                        isRunning = false,
+                        isPaused = false,
+                        endTimeMillis = 0L,
+                        pausedRemainingMillis = 0L
+                    )
+                }
+                .distinctUntilChanged()
+
             combine(
                 repository.quickBlockState,
                 repository.globalAllowlist,
@@ -79,9 +92,10 @@ class FocusBlockApp : Application() {
                     repository.earphoneAlarms,
                     repository.appPreferences,
                     repository.homeFolders,
-                    repository.contextTriggerConfig
-                ) { alarms, prefs, folders, triggers ->
-                    listOf(alarms, prefs, folders, triggers)
+                    repository.contextTriggerConfig,
+                    timerPrefsFlow
+                ) { alarms, prefs, folders, triggers, timerPrefs ->
+                    listOf(alarms, prefs, folders, triggers, timerPrefs)
                 }
             ) { core, extra ->
                 core to extra

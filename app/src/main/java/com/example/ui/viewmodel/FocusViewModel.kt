@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.pm.PackageManager
 import android.net.VpnService
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.FocusBlockApp
@@ -16,6 +17,7 @@ import com.example.data.local.BlockProfileEntity
 import com.example.data.local.BlockedWebsiteEntity
 import com.example.data.local.ContextTriggerConfigEntity
 import com.example.data.local.EarphoneAlarmEntity
+import com.example.data.local.EarphoneTimerStateEntity
 import com.example.data.local.EmergencyPassEntity
 import com.example.data.local.FocusHomeTheme
 import com.example.data.local.GlobalAllowlistEntity
@@ -46,12 +48,15 @@ import com.example.service.SmartAppCategorizer
 import com.example.service.WebsitePresetBundle
 import com.example.service.WebsiteRuleEvaluator
 import com.example.widget.FocusStatusWidgetProvider
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -62,6 +67,18 @@ data class DailyBlockCount(
     val dayLabel: String,
     val count: Int,
     val isToday: Boolean
+)
+
+data class StopwatchLap(
+    val lapNumber: Int,
+    val splitMillis: Long,
+    val totalMillis: Long
+)
+
+data class StopwatchUiState(
+    val isRunning: Boolean = false,
+    val elapsedMillis: Long = 0L,
+    val laps: List<StopwatchLap> = emptyList()
 )
 
 data class FocusUiState(
@@ -76,6 +93,7 @@ data class FocusUiState(
     val blockedWebsites: List<BlockedWebsiteEntity> = emptyList(),
     val websiteGuardConfig: WebsiteGuardConfigEntity = WebsiteGuardConfigEntity(),
     val earphoneAlarms: List<EarphoneAlarmEntity> = emptyList(),
+    val earphoneTimer: EarphoneTimerStateEntity = EarphoneTimerStateEntity(),
     val appPreferences: AppPreferencesEntity = AppPreferencesEntity(),
     val homeFolders: List<HomeFolderEntity> = emptyList(),
     val pomodoro: PomodoroStateEntity = PomodoroStateEntity(),
@@ -255,18 +273,32 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    val uiState: StateFlow<FocusUiState> = combine(
-        mergedBaseFlow,
+    private val _stopwatchState = MutableStateFlow(StopwatchUiState())
+    val stopwatchState: StateFlow<StopwatchUiState> = _stopwatchState.asStateFlow()
+    private var stopwatchJob: Job? = null
+    private var stopwatchBaseElapsedMs: Long = 0L
+    private var stopwatchStartedAtRealtimeMs: Long = 0L
+
+    private val extrasFlow = combine(
         repository.homeFolders,
         repository.pomodoroState,
         repository.contextTriggerConfig,
-        repository.emergencyPassState
-    ) { base, folders, pomodoro, triggers, emergencyPass ->
+        repository.emergencyPassState,
+        repository.earphoneTimerState
+    ) { folders, pomodoro, triggers, emergencyPass, earphoneTimer ->
+        ExtrasBundle(folders, pomodoro, triggers, emergencyPass, earphoneTimer)
+    }
+
+    val uiState: StateFlow<FocusUiState> = combine(
+        mergedBaseFlow,
+        extrasFlow
+    ) { base, extras ->
         base.copy(
-            homeFolders = folders,
-            pomodoro = pomodoro,
-            contextTriggers = triggers,
-            emergencyPass = emergencyPass
+            homeFolders = extras.homeFolders,
+            pomodoro = extras.pomodoro,
+            contextTriggers = extras.contextTriggers,
+            emergencyPass = extras.emergencyPass,
+            earphoneTimer = extras.earphoneTimer
         )
     }.stateIn(
         scope = viewModelScope,
@@ -379,12 +411,22 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 repository.expireStrictModeIfNeeded(now)
+
+                // Safety net: if Earphone Timer reached 0 while app is open and AlarmManager hasn't fired yet
+                val timer = repository.getEarphoneTimerStateSnapshot()
+                if (timer.isRunning && !timer.isPaused && timer.endTimeMillis > 0L && now >= timer.endTimeMillis + 1500L) {
+                    if (EarphoneAlarmRingingService.activeAlarmStateFlow.value == null) {
+                        EarphoneAlarmRingingService.startTimerRinging(app)
+                    }
+                }
+
                 // Battery optimization: tick every 1s ONLY while a countdown timer is running;
                 // otherwise tick every 15s to avoid unnecessary Compose recompositions & CPU wakeups.
                 val hasCountdownRunning = quick.isCurrentlyRunning(now) ||
                     strict.isCurrentlyLocked(now) ||
                     pomodoro.isActive ||
-                    emergencyPass.isAnyPassActive(now)
+                    emergencyPass.isAnyPassActive(now) ||
+                    timer.isCurrentlyRunning(now)
                 delay(if (hasCountdownRunning) 1000L else 15_000L)
             }
         }
@@ -1074,6 +1116,178 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // ---- Earphone Timer Actions ----
+
+    fun startEarphoneTimer(durationMillis: Long, label: String) {
+        val cleanMs = durationMillis.coerceAtLeast(1_000L)
+        val now = System.currentTimeMillis()
+        val endMs = now + cleanMs
+        viewModelScope.launch {
+            val current = repository.getEarphoneTimerStateSnapshot()
+            val updated = current.copy(
+                label = label.trim(),
+                isRunning = true,
+                isPaused = false,
+                totalDurationMillis = cleanMs,
+                endTimeMillis = endMs,
+                pausedRemainingMillis = 0L
+            )
+            repository.saveEarphoneTimerState(updated)
+            EarphoneAlarmScheduler.scheduleTimer(app, endMs)
+            nowTicker.value = now
+            val endStr = SimpleDateFormat("HH:mm", Locale.KOREA).format(Date(endMs))
+            snackbarMessage.value = "이어폰 타이머 시작! (${FocusRuleEvaluator.formatKoreanDuration(cleanMs)} · $endStr 종료)"
+        }
+    }
+
+    fun pauseEarphoneTimer() {
+        val now = System.currentTimeMillis()
+        viewModelScope.launch {
+            val current = repository.getEarphoneTimerStateSnapshot()
+            if (!current.isRunning || current.isPaused) return@launch
+            val leftMs = (current.endTimeMillis - now).coerceAtLeast(1_000L)
+            EarphoneAlarmScheduler.cancelTimer(app)
+            repository.saveEarphoneTimerState(
+                current.copy(
+                    isRunning = false,
+                    isPaused = true,
+                    endTimeMillis = 0L,
+                    pausedRemainingMillis = leftMs
+                )
+            )
+        }
+    }
+
+    fun resumeEarphoneTimer() {
+        val now = System.currentTimeMillis()
+        viewModelScope.launch {
+            val current = repository.getEarphoneTimerStateSnapshot()
+            if (!current.isPaused || current.pausedRemainingMillis <= 0L) return@launch
+            val endMs = now + current.pausedRemainingMillis
+            repository.saveEarphoneTimerState(
+                current.copy(
+                    isRunning = true,
+                    isPaused = false,
+                    endTimeMillis = endMs,
+                    pausedRemainingMillis = 0L
+                )
+            )
+            EarphoneAlarmScheduler.scheduleTimer(app, endMs)
+            nowTicker.value = now
+        }
+    }
+
+    fun addTimeToEarphoneTimer(extraMillis: Long) {
+        if (extraMillis <= 0L) return
+        val now = System.currentTimeMillis()
+        viewModelScope.launch {
+            val current = repository.getEarphoneTimerStateSnapshot()
+            if (current.isRunning && !current.isPaused) {
+                val baseEnd = current.endTimeMillis.coerceAtLeast(now)
+                val newEnd = baseEnd + extraMillis
+                val newTotal = (current.totalDurationMillis + extraMillis).coerceAtLeast(newEnd - now)
+                repository.saveEarphoneTimerState(
+                    current.copy(
+                        totalDurationMillis = newTotal,
+                        endTimeMillis = newEnd
+                    )
+                )
+                EarphoneAlarmScheduler.scheduleTimer(app, newEnd)
+            } else if (current.isPaused) {
+                val newLeft = current.pausedRemainingMillis + extraMillis
+                val newTotal = (current.totalDurationMillis + extraMillis).coerceAtLeast(newLeft)
+                repository.saveEarphoneTimerState(
+                    current.copy(
+                        totalDurationMillis = newTotal,
+                        pausedRemainingMillis = newLeft
+                    )
+                )
+            }
+            nowTicker.value = now
+            snackbarMessage.value = "타이머에 ${FocusRuleEvaluator.formatKoreanDuration(extraMillis)}을 추가했습니다."
+        }
+    }
+
+    fun resetEarphoneTimer() {
+        viewModelScope.launch {
+            EarphoneAlarmScheduler.cancelTimer(app)
+            val current = repository.getEarphoneTimerStateSnapshot()
+            repository.saveEarphoneTimerState(
+                current.copy(
+                    isRunning = false,
+                    isPaused = false,
+                    endTimeMillis = 0L,
+                    pausedRemainingMillis = 0L
+                )
+            )
+            snackbarMessage.value = "타이머를 초기화했습니다."
+        }
+    }
+
+    fun updateEarphoneTimerPrefs(updated: EarphoneTimerStateEntity) {
+        viewModelScope.launch {
+            repository.saveEarphoneTimerState(updated)
+        }
+    }
+
+    fun testRingEarphoneTimer() {
+        EarphoneAlarmRingingService.startTimerRinging(app)
+    }
+
+    // ---- Stopwatch Actions (Battery-friendly: runs coroutine only while active) ----
+
+    fun toggleStopwatch() {
+        val current = _stopwatchState.value
+        if (current.isRunning) {
+            val elapsed = stopwatchBaseElapsedMs + (SystemClock.elapsedRealtime() - stopwatchStartedAtRealtimeMs)
+            stopwatchBaseElapsedMs = elapsed
+            stopwatchJob?.cancel()
+            stopwatchJob = null
+            _stopwatchState.value = current.copy(isRunning = false, elapsedMillis = elapsed)
+        } else {
+            stopwatchStartedAtRealtimeMs = SystemClock.elapsedRealtime()
+            _stopwatchState.value = current.copy(isRunning = true)
+            stopwatchJob?.cancel()
+            stopwatchJob = viewModelScope.launch {
+                while (isActive) {
+                    val elapsed = stopwatchBaseElapsedMs +
+                        (SystemClock.elapsedRealtime() - stopwatchStartedAtRealtimeMs)
+                    _stopwatchState.value = _stopwatchState.value.copy(elapsedMillis = elapsed)
+                    delay(60L)
+                }
+            }
+        }
+    }
+
+    fun recordStopwatchLap() {
+        val current = _stopwatchState.value
+        val total = if (current.isRunning) {
+            stopwatchBaseElapsedMs + (SystemClock.elapsedRealtime() - stopwatchStartedAtRealtimeMs)
+        } else {
+            current.elapsedMillis
+        }
+        if (total <= 0L) return
+        val prevTotal = current.laps.firstOrNull()?.totalMillis ?: 0L
+        val split = (total - prevTotal).coerceAtLeast(0L)
+        val nextLap = StopwatchLap(
+            lapNumber = current.laps.size + 1,
+            splitMillis = split,
+            totalMillis = total
+        )
+        _stopwatchState.value = current.copy(
+            elapsedMillis = total,
+            laps = listOf(nextLap) + current.laps
+        )
+    }
+
+    fun resetStopwatch() {
+        stopwatchJob?.cancel()
+        stopwatchJob = null
+        stopwatchBaseElapsedMs = 0L
+        stopwatchStartedAtRealtimeMs = 0L
+        _stopwatchState.value = StopwatchUiState()
+    }
+
     fun showSnackbarMessage(message: String) {
         snackbarMessage.value = message
     }
@@ -1154,4 +1368,12 @@ private data class DiagnosticBundle(
     val lastEngineSource: String?,
     val lastOverlayError: String?,
     val showPermissionDialog: Boolean
+)
+
+private data class ExtrasBundle(
+    val homeFolders: List<HomeFolderEntity>,
+    val pomodoro: PomodoroStateEntity,
+    val contextTriggers: ContextTriggerConfigEntity,
+    val emergencyPass: EmergencyPassEntity,
+    val earphoneTimer: EarphoneTimerStateEntity
 )

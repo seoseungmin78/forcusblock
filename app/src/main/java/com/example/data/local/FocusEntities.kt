@@ -351,4 +351,66 @@ data class EmergencyPassEntity(
         if (isInCooldown(nowMillis)) (cooldownEndTimeMillis - nowMillis).coerceAtLeast(0L) else 0L
 }
 
+@Entity(tableName = "earphone_timer_state")
+data class EarphoneTimerStateEntity(
+    @PrimaryKey val id: Int = 1,
+    val label: String = "",
+    val isRunning: Boolean = false,
+    val isPaused: Boolean = false,
+    val totalDurationMillis: Long = 10 * 60_000L,
+    val endTimeMillis: Long = 0L,
+    val pausedRemainingMillis: Long = 0L,
+    val earphoneOnly: Boolean = true,
+    val ringInSilentOrVibrate: Boolean = false,
+    val vibrateWhenSoundSuppressed: Boolean = true,
+    val volumePercent: Int = 80,
+    val vibrationEnabled: Boolean = true,
+    val vibrationPattern: String = AlarmVibrationPattern.DEFAULT.name
+) {
+    fun isCurrentlyRunning(nowMillis: Long = System.currentTimeMillis()): Boolean =
+        isRunning && !isPaused && endTimeMillis > nowMillis
+
+    val isActiveOrPaused: Boolean
+        get() = isRunning || (isPaused && pausedRemainingMillis > 0L)
+
+    fun remainingMillis(nowMillis: Long = System.currentTimeMillis()): Long = when {
+        isPaused -> pausedRemainingMillis.coerceAtLeast(0L)
+        isRunning -> (endTimeMillis - nowMillis).coerceAtLeast(0L)
+        else -> 0L
+    }
+
+    fun progress(nowMillis: Long = System.currentTimeMillis()): Float {
+        if (totalDurationMillis <= 0L) return 0f
+        return (remainingMillis(nowMillis).toFloat() / totalDurationMillis.toFloat()).coerceIn(0f, 1f)
+    }
+
+    /**
+     * Converts timer audio/vibration preferences into a synthetic [EarphoneAlarmEntity]
+     * so the exact same earphone-safe routing & call/speaker transition engine handles timer ringing.
+     */
+    fun toSyntheticAlarmEntity(): EarphoneAlarmEntity = EarphoneAlarmEntity(
+        id = SYNTHETIC_TIMER_ALARM_ID,
+        label = label.ifBlank { "이어폰 타이머" },
+        hour = 0,
+        minute = 0,
+        daysOfWeekCsv = "",
+        isEnabled = true,
+        earphoneOnly = earphoneOnly,
+        ringInSilentOrVibrate = ringInSilentOrVibrate,
+        vibrateWhenSoundSuppressed = vibrateWhenSoundSuppressed,
+        soundUri = "",
+        soundTitle = "기본 타이머음",
+        volumePercent = volumePercent.coerceIn(0, 100),
+        vibrationEnabled = vibrationEnabled,
+        vibrationIntensity = 3,
+        vibrationPattern = vibrationPattern,
+        snoozeMinutes = 1
+    )
+
+    companion object {
+        const val SYNTHETIC_TIMER_ALARM_ID = -777L
+    }
+}
+
+
 

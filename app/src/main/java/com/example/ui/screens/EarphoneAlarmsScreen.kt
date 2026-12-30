@@ -42,11 +42,18 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -59,14 +66,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.EarphoneAlarmEntity
+import com.example.data.local.EarphoneTimerStateEntity
 import com.example.service.EarphoneAlarmDecisionEngine
 import com.example.service.RingerModeState
+import com.example.ui.components.EarphoneStopwatchSection
+import com.example.ui.components.EarphoneTimerSection
 import com.example.ui.theme.CobaltLight
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.MintAccent
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.StrictAmberLight
 import com.example.ui.viewmodel.FocusUiState
+import com.example.ui.viewmodel.StopwatchUiState
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -78,11 +89,25 @@ fun EarphoneAlarmsScreen(
     onDeleteAlarm: (EarphoneAlarmEntity) -> Unit,
     onTestRingAlarm: (EarphoneAlarmEntity) -> Unit,
     onOpenExactAlarmSettings: () -> Unit,
+    stopwatchState: StopwatchUiState = StopwatchUiState(),
+    onStartTimer: (Long, String) -> Unit = { _, _ -> },
+    onPauseTimer: () -> Unit = {},
+    onResumeTimer: () -> Unit = {},
+    onAddTimerTime: (Long) -> Unit = {},
+    onResetTimer: () -> Unit = {},
+    onUpdateTimerPrefs: (EarphoneTimerStateEntity) -> Unit = {},
+    onTestRingTimer: () -> Unit = {},
+    onToggleStopwatch: () -> Unit = {},
+    onRecordStopwatchLap: () -> Unit = {},
+    onResetStopwatch: () -> Unit = {},
     showHeader: Boolean = true,
     modifier: Modifier = Modifier
 ) {
+    var selectedSubTab by rememberSaveable { mutableIntStateOf(0) } // 0=알람, 1=타이머, 2=스톱워치
+
     val alarms = uiState.earphoneAlarms
     val audioStatus = uiState.audioStatus
+    val isTimerRunning = uiState.earphoneTimer.isCurrentlyRunning(uiState.nowMillis)
     val nextTriggerPair = remember(alarms, uiState.nowMillis) {
         alarms
             .filter { it.isEnabled }
@@ -102,7 +127,7 @@ fun EarphoneAlarmsScreen(
                 start = 20.dp,
                 end = 20.dp,
                 top = if (showHeader) 16.dp else 8.dp,
-                bottom = 92.dp
+                bottom = if (selectedSubTab == 0) 92.dp else 28.dp
             ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -111,12 +136,12 @@ fun EarphoneAlarmsScreen(
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = "이어폰 알람",
+                            text = "이어폰 알람 · 타이머",
                             style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "이어폰 연결과 무음·진동 모드에 따라 안전하게 울리는 전용 알람",
+                            text = "이어폰 연결과 무음·진동 모드에 따라 안전하게 울리는 알람·타이머·스톱워치",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -124,6 +149,116 @@ fun EarphoneAlarmsScreen(
                 }
             }
 
+            // 3-Way Mode Switcher: 알람 | 타이머 | 스톱워치
+            item {
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    SegmentedButton(
+                        selected = selectedSubTab == 0,
+                        onClick = { selectedSubTab = 0 },
+                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 3),
+                        modifier = Modifier.testTag("earphone_subtab_alarm")
+                    ) {
+                        Text(
+                            text = "알람",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    SegmentedButton(
+                        selected = selectedSubTab == 1,
+                        onClick = { selectedSubTab = 1 },
+                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 3),
+                        modifier = Modifier.testTag("earphone_subtab_timer")
+                    ) {
+                        Text(
+                            text = if (isTimerRunning) "타이머 ●" else "타이머",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    SegmentedButton(
+                        selected = selectedSubTab == 2,
+                        onClick = { selectedSubTab = 2 },
+                        shape = SegmentedButtonDefaults.itemShape(index = 2, count = 3),
+                        modifier = Modifier.testTag("earphone_subtab_stopwatch")
+                    ) {
+                        Text(
+                            text = if (stopwatchState.isRunning) "스톱워치 ●" else "스톱워치",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            if (selectedSubTab == 1) {
+                if (!uiState.canScheduleExactAlarms) {
+                    item {
+                        Card(
+                            shape = RoundedCornerShape(18.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.8f)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.WarningAmber,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "정확한 알람 권한 허용 권장",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer
+                                    )
+                                    Text(
+                                        text = "화면이 꺼져도 정확한 시간에 타이머가 울리도록 허용해 주세요.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.9f)
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = onOpenExactAlarmSettings,
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text("허용")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    EarphoneTimerSection(
+                        uiState = uiState,
+                        onStartTimer = onStartTimer,
+                        onPauseTimer = onPauseTimer,
+                        onResumeTimer = onResumeTimer,
+                        onAddTimerTime = onAddTimerTime,
+                        onResetTimer = onResetTimer,
+                        onUpdateTimerPrefs = onUpdateTimerPrefs,
+                        onTestRingTimer = onTestRingTimer
+                    )
+                }
+            } else if (selectedSubTab == 2) {
+                item {
+                    EarphoneStopwatchSection(
+                        stopwatch = stopwatchState,
+                        onToggleStopwatch = onToggleStopwatch,
+                        onRecordLap = onRecordStopwatchLap,
+                        onResetStopwatch = onResetStopwatch
+                    )
+                }
+            } else {
             // Live Audio Environment Hero Card
             item {
                 val connected = audioStatus.isEarphoneConnected
@@ -371,25 +506,28 @@ fun EarphoneAlarmsScreen(
                     )
                 }
             }
+            }
         }
 
-        // Add Alarm FAB
-        ExtendedFloatingActionButton(
-            onClick = onAddAlarm,
-            icon = {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = "이어폰 알람 추가"
-                )
-            },
-            text = { Text("알람 추가", fontWeight = FontWeight.Bold) },
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(20.dp)
-                .testTag("add_earphone_alarm_fab")
-        )
+        // Add Alarm FAB (only on Alarm sub-tab)
+        if (selectedSubTab == 0) {
+            ExtendedFloatingActionButton(
+                onClick = onAddAlarm,
+                icon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "이어폰 알람 추가"
+                    )
+                },
+                text = { Text("알람 추가", fontWeight = FontWeight.Bold) },
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(20.dp)
+                    .testTag("add_earphone_alarm_fab")
+            )
+        }
     }
 }
 
