@@ -26,61 +26,88 @@ jobs:
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
 
-      - name: Restore cached debug keystore (fallback for in-place APK updates)
+      - name: Restore cached debug keystore
         id: cache-keystore
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: debug.keystore
-          key: focusblock-debug-keystore-v1
+          key: focusblock-debug-keystore-v2-restore-trigger
           restore-keys: |
+            focusblock-debug-keystore-v2-
             focusblock-debug-keystore-
 
-      - name: Prepare persistent debug keystore (cross-branch update compatible)
+      - name: Prepare persistent debug keystore (in-place update compatible)
         id: prepare-keystore
         env:
           SECRET_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+
+          # Preserve any keystore restored from cache so priority resolution never mixes sources
+          HAS_CACHE="false"
+          if [ -s debug.keystore ] && keytool -list -keystore debug.keystore -storepass android >/dev/null 2>&1; then
+            cp debug.keystore /tmp/cached-debug.keystore
+            HAS_CACHE="true"
+          fi
+          rm -f debug.keystore
+
+          HAS_SECRET="false"
+          HAS_REPO_FILE="false"
+          HAS_ARTIFACT="false"
           SIGNING_SOURCE=""
 
           # 1. Highest priority: permanent GitHub Secret (works forever across all branches & runs)
           if [ -n "${SECRET_KEYSTORE_B64:-}" ]; then
+            HAS_SECRET="true"
             printf '%s' "$SECRET_KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > debug.keystore
             keytool -list -keystore debug.keystore -storepass android >/dev/null
             SIGNING_SOURCE="github-secret"
 
           # 2. Second priority: debug.keystore.base64 committed from AI Studio workspace
           elif [ -s debug.keystore.base64 ]; then
+            HAS_REPO_FILE="true"
             tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
             keytool -list -keystore debug.keystore -storepass android >/dev/null
             SIGNING_SOURCE="repo-file"
           fi
 
-          # 3. Third priority: cross-branch 90-day repository artifact (survives new branches where actions/cache misses!)
+          # 3. Third priority: recover existing signing keystore artifact via 2-step curl redirect
+          # (avoids gh api 302 Authorization-header issues on Azure Blob Storage)
           if [ -z "$SIGNING_SOURCE" ]; then
-            ARTIFACT_ID=$(gh api "/repos/${GITHUB_REPOSITORY}/actions/artifacts?name=focusblock-signing-keystore&per_page=30" \
-              --jq '[.artifacts[] | select(.expired == false)] | sort_by(.created_at) | last | .id // empty' 2>/dev/null || true)
+            ARTIFACT_ID=$(curl -fsSL \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/artifacts?name=focusblock-signing-keystore&per_page=30" \
+              | jq -r '[.artifacts[] | select(.expired == false)] | sort_by(.created_at) | last | .id // empty' 2>/dev/null || true)
+
             if [ -n "${ARTIFACT_ID:-}" ]; then
               rm -rf /tmp/keystore-artifact /tmp/keystore-artifact.zip
-              if gh api "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}/zip" > /tmp/keystore-artifact.zip 2>/dev/null; then
+              ZIP_URL=$(curl -sS -I \
+                -H "Authorization: Bearer ${GH_TOKEN}" \
+                -H "Accept: application/vnd.github+json" \
+                "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}/zip" \
+                | awk 'BEGIN{IGNORECASE=1} /^location:/ {gsub(/\r/,"",$2); print $2; exit}' || true)
+
+              if [ -n "${ZIP_URL:-}" ] && curl -fsSL "$ZIP_URL" -o /tmp/keystore-artifact.zip 2>/dev/null; then
                 unzip -o -q /tmp/keystore-artifact.zip -d /tmp/keystore-artifact || true
                 if [ -s /tmp/keystore-artifact/debug.keystore ] && keytool -list -keystore /tmp/keystore-artifact/debug.keystore -storepass android >/dev/null 2>&1; then
                   cp /tmp/keystore-artifact/debug.keystore debug.keystore
+                  HAS_ARTIFACT="true"
                   SIGNING_SOURCE="repo-artifact"
                 fi
               fi
             fi
           fi
 
-          # 4. Fourth priority: actions/cache fallback
-          if [ -z "$SIGNING_SOURCE" ] && [ -s debug.keystore ] && keytool -list -keystore debug.keystore -storepass android >/dev/null 2>&1; then
+          # 4. Fourth priority: latest cached debug.keystore from actions/cache
+          if [ -z "$SIGNING_SOURCE" ] && [ "$HAS_CACHE" = "true" ]; then
+            cp /tmp/cached-debug.keystore debug.keystore
             SIGNING_SOURCE="actions-cache"
           fi
 
-          # 5. First-time ever fallback: generate once (then persisted via 90-day cross-branch artifact + cache)
+          # 5. First-time ever fallback: generate once (then saved to actions/cache under its SHA-256 key)
           if [ -z "$SIGNING_SOURCE" ]; then
-            rm -f debug.keystore
             keytool -genkeypair -v -keystore debug.keystore \
               -storepass android -alias androiddebugkey -keypass android \
               -keyalg RSA -keysize 2048 -validity 10000 \
@@ -89,10 +116,26 @@ jobs:
           fi
 
           SHA256=$(keytool -list -v -keystore debug.keystore -storepass android | awk -F'SHA256: ' '/SHA256:/ {print $2; exit}')
+          SHA256_SHORT=$(printf '%s' "$SHA256" | tr -d ':' | tr 'A-F' 'a-f' | cut -c1-16)
+
           echo "source=${SIGNING_SOURCE}" >> "$GITHUB_OUTPUT"
           echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
+          echo "sha256_short=${SHA256_SHORT}" >> "$GITHUB_OUTPUT"
+          echo "has_secret=${HAS_SECRET}" >> "$GITHUB_OUTPUT"
+          echo "has_repo_file=${HAS_REPO_FILE}" >> "$GITHUB_OUTPUT"
+          echo "has_artifact=${HAS_ARTIFACT}" >> "$GITHUB_OUTPUT"
+          echo "has_cache=${HAS_CACHE}" >> "$GITHUB_OUTPUT"
+
           echo "Signing keystore source: ${SIGNING_SOURCE}"
           echo "Signing certificate SHA-256: ${SHA256}"
+          echo "Diagnostics -> secret=${HAS_SECRET}, repo_file=${HAS_REPO_FILE}, artifact=${HAS_ARTIFACT}, cache=${HAS_CACHE}"
+
+      - name: Save persistent debug keystore to cache
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: debug.keystore
+          key: focusblock-debug-keystore-v2-${{ steps.prepare-keystore.outputs.sha256_short }}
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -117,9 +160,10 @@ jobs:
             echo "- **Package**: \`$BADGING\`"
             echo "- **Signing Key Source**: \`${{ steps.prepare-keystore.outputs.source }}\`"
             echo "- **Certificate SHA-256**: \`${{ steps.prepare-keystore.outputs.sha256 }}\`"
+            echo "- **Diagnostics**: secret=\`${{ steps.prepare-keystore.outputs.has_secret }}\`, debug.keystore.base64=\`${{ steps.prepare-keystore.outputs.has_repo_file }}\`, artifact=\`${{ steps.prepare-keystore.outputs.has_artifact }}\`, cache=\`${{ steps.prepare-keystore.outputs.has_cache }}\`"
             if [ "${{ steps.prepare-keystore.outputs.source }}" = "newly-generated" ]; then
               echo ""
-              echo "> **안내**: 최초 1회 새 서명 키가 생성되어 캐시에 저장되었습니다. 이후 빌드에서도 동일 서명으로 덮어쓰기 업데이트됩니다."
+              echo "> **안내**: 새 서명 키가 생성되어 캐시에 저장되었습니다. 기존에 다른 서명으로 설치된 앱이 있다면 **이번 1회만** 삭제 후 설치해 주세요. 이후 빌드부터는 같은 서명으로 덮어쓰기 업데이트됩니다."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
