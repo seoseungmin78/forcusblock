@@ -6,7 +6,7 @@ on:
 
 permissions:
   contents: read
-  actions: read
+  actions: write
 
 jobs:
   build-apk:
@@ -41,6 +41,7 @@ jobs:
         env:
           SECRET_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
           GH_TOKEN: ${{ github.token }}
+          MATCHED_CACHE_KEY: ${{ steps.cache-keystore.outputs.cache-matched-key }}
         run: |
           set -euo pipefail
 
@@ -55,6 +56,7 @@ jobs:
           HAS_SECRET="false"
           HAS_REPO_FILE="false"
           HAS_ARTIFACT="false"
+          ARTIFACT_DIAG="skipped"
           SIGNING_SOURCE=""
 
           # 1. Highest priority: permanent GitHub Secret (works forever across all branches & runs)
@@ -75,10 +77,13 @@ jobs:
           # 3. Third priority: recover existing signing keystore artifact via 2-step GET curl redirect
           # (uses genuine GET per GitHub REST API, POSIX-safe Location header parsing, and avoids sending Authorization to Azure Blob)
           if [ -z "$SIGNING_SOURCE" ]; then
-            ARTIFACT_ID=$(curl -fsSL \
+            ARTIFACT_DIAG="not-found"
+            ARTIFACT_JSON=$(curl -fsSL \
               -H "Authorization: Bearer ${GH_TOKEN}" \
               -H "Accept: application/vnd.github+json" \
-              "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/artifacts?name=focusblock-signing-keystore&per_page=30" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/artifacts?name=focusblock-signing-keystore&per_page=100" 2>/dev/null || true)
+
+            ARTIFACT_ID=$(printf '%s' "$ARTIFACT_JSON" \
               | python3 -c "import json,sys; data=json.load(sys.stdin); items=[a for a in data.get('artifacts',[]) if not a.get('expired')]; items.sort(key=lambda a: a.get('created_at','')); print(items[-1]['id'] if items else '')" 2>/dev/null || true)
 
             if [ -n "${ARTIFACT_ID:-}" ]; then
@@ -92,13 +97,21 @@ jobs:
                 | head -n 1 \
                 | sed -E 's/^[Ll][Oo][Cc][Aa][Tt][Ii][Oo][Nn]:[[:space:]]*//' || true)
 
-              if [ -n "${ZIP_URL:-}" ] && curl -fsSL "$ZIP_URL" -o /tmp/keystore-artifact.zip 2>/dev/null; then
+              if [ -z "${ZIP_URL:-}" ]; then
+                ARTIFACT_DIAG="no-redirect-for-${ARTIFACT_ID}"
+              elif curl -fsSL "$ZIP_URL" -o /tmp/keystore-artifact.zip 2>/dev/null; then
                 unzip -o -q /tmp/keystore-artifact.zip -d /tmp/keystore-artifact || true
-                if [ -s /tmp/keystore-artifact/debug.keystore ] && keytool -list -keystore /tmp/keystore-artifact/debug.keystore -storepass android >/dev/null 2>&1; then
-                  cp /tmp/keystore-artifact/debug.keystore debug.keystore
+                FOUND_KEYSTORE=$(find /tmp/keystore-artifact -type f \( -name '*.keystore' -o -name '*.jks' \) | head -n 1 || true)
+                if [ -n "${FOUND_KEYSTORE:-}" ] && [ -s "$FOUND_KEYSTORE" ] && keytool -list -keystore "$FOUND_KEYSTORE" -storepass android >/dev/null 2>&1; then
+                  cp "$FOUND_KEYSTORE" debug.keystore
                   HAS_ARTIFACT="true"
+                  ARTIFACT_DIAG="ok-${ARTIFACT_ID}"
                   SIGNING_SOURCE="repo-artifact"
+                else
+                  ARTIFACT_DIAG="invalid-zip-content-${ARTIFACT_ID}"
                 fi
+              else
+                ARTIFACT_DIAG="zip-download-failed-${ARTIFACT_ID}"
               fi
             fi
           fi
@@ -120,25 +133,35 @@ jobs:
 
           SHA256=$(keytool -list -v -keystore debug.keystore -storepass android | awk -F'SHA256: ' '/SHA256:/ {print $2; exit}')
           SHA256_SHORT=$(printf '%s' "$SHA256" | tr -d ':' | tr 'A-F' 'a-f' | cut -c1-16)
+          TARGET_CACHE_KEY="focusblock-debug-keystore-v2-${SHA256_SHORT}"
+          NEEDS_CACHE_SAVE="true"
+          if [ "${MATCHED_CACHE_KEY:-}" = "$TARGET_CACHE_KEY" ]; then
+            NEEDS_CACHE_SAVE="false"
+          fi
 
           echo "source=${SIGNING_SOURCE}" >> "$GITHUB_OUTPUT"
           echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
           echo "sha256_short=${SHA256_SHORT}" >> "$GITHUB_OUTPUT"
+          echo "target_cache_key=${TARGET_CACHE_KEY}" >> "$GITHUB_OUTPUT"
+          echo "needs_cache_save=${NEEDS_CACHE_SAVE}" >> "$GITHUB_OUTPUT"
           echo "has_secret=${HAS_SECRET}" >> "$GITHUB_OUTPUT"
           echo "has_repo_file=${HAS_REPO_FILE}" >> "$GITHUB_OUTPUT"
           echo "has_artifact=${HAS_ARTIFACT}" >> "$GITHUB_OUTPUT"
+          echo "artifact_diag=${ARTIFACT_DIAG}" >> "$GITHUB_OUTPUT"
           echo "has_cache=${HAS_CACHE}" >> "$GITHUB_OUTPUT"
 
           echo "Signing keystore source: ${SIGNING_SOURCE}"
           echo "Signing certificate SHA-256: ${SHA256}"
-          echo "Diagnostics -> secret=${HAS_SECRET}, repo_file=${HAS_REPO_FILE}, artifact=${HAS_ARTIFACT}, cache=${HAS_CACHE}"
+          echo "Target cache key: ${TARGET_CACHE_KEY} (matched='${MATCHED_CACHE_KEY:-}', needs_save=${NEEDS_CACHE_SAVE})"
+          echo "Diagnostics -> secret=${HAS_SECRET}, repo_file=${HAS_REPO_FILE}, artifact=${HAS_ARTIFACT} (${ARTIFACT_DIAG}), cache=${HAS_CACHE}"
 
       - name: Save persistent debug keystore to cache
+        id: save-keystore-cache
+        if: steps.prepare-keystore.outputs.needs_cache_save == 'true'
         uses: actions/cache/save@v4
-        continue-on-error: true
         with:
           path: debug.keystore
-          key: focusblock-debug-keystore-v2-${{ steps.prepare-keystore.outputs.sha256_short }}
+          key: ${{ steps.prepare-keystore.outputs.target_cache_key }}
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -163,7 +186,8 @@ jobs:
             echo "- **Package**: \`$BADGING\`"
             echo "- **Signing Key Source**: \`${{ steps.prepare-keystore.outputs.source }}\`"
             echo "- **Certificate SHA-256**: \`${{ steps.prepare-keystore.outputs.sha256 }}\`"
-            echo "- **Diagnostics**: secret=\`${{ steps.prepare-keystore.outputs.has_secret }}\`, debug.keystore.base64=\`${{ steps.prepare-keystore.outputs.has_repo_file }}\`, artifact=\`${{ steps.prepare-keystore.outputs.has_artifact }}\`, cache=\`${{ steps.prepare-keystore.outputs.has_cache }}\`"
+            echo "- **Cache Save**: \`${{ steps.save-keystore-cache.outcome }}\` (key: \`${{ steps.prepare-keystore.outputs.target_cache_key }}\`, restored: \`${{ steps.cache-keystore.outputs.cache-matched-key }}\`)"
+            echo "- **Diagnostics**: secret=\`${{ steps.prepare-keystore.outputs.has_secret }}\`, debug.keystore.base64=\`${{ steps.prepare-keystore.outputs.has_repo_file }}\`, artifact=\`${{ steps.prepare-keystore.outputs.has_artifact }}\` (\`${{ steps.prepare-keystore.outputs.artifact_diag }}\`), cache=\`${{ steps.prepare-keystore.outputs.has_cache }}\`"
             if [ "${{ steps.prepare-keystore.outputs.source }}" = "newly-generated" ]; then
               echo ""
               echo "> **안내**: 새 서명 키가 생성되어 캐시에 저장되었습니다. 기존에 다른 서명으로 설치된 앱이 있다면 **이번 1회만** 삭제 후 설치해 주세요. 이후 빌드부터는 같은 서명으로 덮어쓰기 업데이트됩니다."
