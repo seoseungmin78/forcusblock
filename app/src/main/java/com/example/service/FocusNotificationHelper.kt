@@ -86,7 +86,19 @@ class FocusNotificationHelper(private val context: Context) {
             .setContentIntent(pendingIntent)
             .build()
 
-        NotificationManagerCompat.from(context).notify(NOTIF_ID_QUICK_BLOCK, notification)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        try {
+            NotificationManagerCompat.from(context).notify(NOTIF_ID_QUICK_BLOCK, notification)
+        } catch (_: SecurityException) {
+            // Ignored if notification permission was revoked concurrently
+        }
     }
 
     fun showAppBlockedAlert(appName: String, ruleName: String) {
@@ -113,7 +125,19 @@ class FocusNotificationHelper(private val context: Context) {
             .setContentIntent(pendingIntent)
             .build()
 
-        NotificationManagerCompat.from(context).notify(NOTIF_ID_BLOCK_ALERT, notification)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        try {
+            NotificationManagerCompat.from(context).notify(NOTIF_ID_BLOCK_ALERT, notification)
+        } catch (_: SecurityException) {
+            // Ignored if notification permission was revoked concurrently
+        }
     }
 
     fun buildGuardServiceNotification(statusDetail: String): android.app.Notification {

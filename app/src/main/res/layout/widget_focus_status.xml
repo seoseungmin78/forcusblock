@@ -20,7 +20,7 @@
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
-            android:text="포커스블록"
+            android:text="@string/app_name"
             android:textColor="#FFFFFFFF"
             android:textSize="14sp"
             android:textStyle="bold" />
@@ -29,7 +29,7 @@
             android:id="@+id/widget_status_badge"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="대기 중"
+            android:text="@string/widget_status_idle"
             android:textColor="#FF34D399"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -42,16 +42,15 @@
         android:layout_marginTop="2dp"
         android:ellipsize="end"
         android:maxLines="1"
-        android:text="차단 중인 앱 아이콘이 어둡게 잠금 표시됩니다"
+        android:text="@string/widget_subtitle_default"
         android:textColor="#B3FFFFFF"
         android:textSize="11sp" />
 
     <LinearLayout
         android:id="@+id/widget_icons_row"
         android:layout_width="match_parent"
-        android:layout_height="0dp"
+        android:layout_height="wrap_content"
         android:layout_marginTop="10dp"
-        android:layout_weight="1"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
@@ -61,7 +60,7 @@
             android:layout_height="44dp"
             android:layout_marginEnd="6dp"
             android:layout_weight="1"
-            android:contentDescription="차단 대상 앱 1"
+            android:contentDescription="@string/widget_blocked_app_1"
             android:scaleType="fitCenter"
             android:visibility="gone" />
 
@@ -71,7 +70,7 @@
             android:layout_height="44dp"
             android:layout_marginEnd="6dp"
             android:layout_weight="1"
-            android:contentDescription="차단 대상 앱 2"
+            android:contentDescription="@string/widget_blocked_app_2"
             android:scaleType="fitCenter"
             android:visibility="gone" />
 
@@ -81,7 +80,7 @@
             android:layout_height="44dp"
             android:layout_marginEnd="6dp"
             android:layout_weight="1"
-            android:contentDescription="차단 대상 앱 3"
+            android:contentDescription="@string/widget_blocked_app_3"
             android:scaleType="fitCenter"
             android:visibility="gone" />
 
@@ -91,7 +90,7 @@
             android:layout_height="44dp"
             android:layout_marginEnd="6dp"
             android:layout_weight="1"
-            android:contentDescription="차단 대상 앱 4"
+            android:contentDescription="@string/widget_blocked_app_4"
             android:scaleType="fitCenter"
             android:visibility="gone" />
 
@@ -100,7 +99,7 @@
             android:layout_width="0dp"
             android:layout_height="44dp"
             android:layout_weight="1"
-            android:contentDescription="차단 대상 앱 5"
+            android:contentDescription="@string/widget_blocked_app_5"
             android:scaleType="fitCenter"
             android:visibility="gone" />
 
@@ -109,7 +108,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center"
-            android:text="포커스블록에서 차단할 앱을 선택해 주세요"
+            android:text="@string/widget_empty_hint"
             android:textColor="#88FFFFFF"
             android:textSize="12sp"
             android:visibility="visible" />

@@ -10,11 +10,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 
+const val APP_CATEGORY_UNDEFINED = -1
+
 data class InstalledAppInfo(
     val packageName: String,
     val appName: String,
     val isSystemApp: Boolean,
-    val appCategory: Int = ApplicationInfo.CATEGORY_UNDEFINED,
+    val appCategory: Int = APP_CATEGORY_UNDEFINED,
     val isGameFlag: Boolean = false,
     val isPreinstalled: Boolean = isSystemApp
 )
@@ -48,7 +50,7 @@ class InstalledAppsProvider(private val context: Context) {
             val appCategory = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 appInfo.category
             } else {
-                ApplicationInfo.CATEGORY_UNDEFINED
+                APP_CATEGORY_UNDEFINED
             }
             @Suppress("DEPRECATION")
             val isLegacyGame = (appInfo.flags and ApplicationInfo.FLAG_IS_GAME) != 0

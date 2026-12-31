@@ -18,6 +18,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.example.BuildConfig
+import com.example.MainActivity
 import com.example.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -257,6 +258,16 @@ object AppUpdateManager {
             return
         }
 
+        val openAppIntent = Intent(appContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val contentPendingIntent = PendingIntent.getActivity(
+            appContext,
+            metadata.versionCode,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         val actionIntent = Intent(appContext, AppUpdateActionReceiver::class.java).apply {
             action = ACTION_START_UPDATE_DOWNLOAD
             putExtra(EXTRA_VERSION_CODE, metadata.versionCode)
@@ -265,7 +276,7 @@ object AppUpdateManager {
             putExtra(EXTRA_SHA256, metadata.sha256.orEmpty())
         }
 
-        val pendingIntent = PendingIntent.getBroadcast(
+        val downloadPendingIntent = PendingIntent.getBroadcast(
             appContext,
             metadata.versionCode,
             actionIntent,
@@ -275,21 +286,33 @@ object AppUpdateManager {
         val notification = NotificationCompat.Builder(appContext, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("새 버전 업데이트 (v${metadata.versionName})")
-            .setContentText("알림을 누르면 APK 다운로드를 시작하고 완료 후 설치 화면으로 이동합니다.")
+            .setContentText("지금 다운로드 버튼을 눌러 APK를 받고 설치할 수 있습니다.")
             .setStyle(
                 NotificationCompat.BigTextStyle().bigText(
                     "포커스블록 v${metadata.versionName} (빌드 ${metadata.versionCode})이 출시되었습니다. " +
-                        "알림을 눌러 업데이트를 다운로드하세요."
+                        "아래 '지금 다운로드'를 누르거나 앱을 열어 업데이트를 진행하세요."
                 )
             )
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
-            .setContentIntent(pendingIntent)
+            .setContentIntent(contentPendingIntent)
+            .addAction(0, "지금 다운로드", downloadPendingIntent)
             .build()
 
-        runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+
+        try {
             NotificationManagerCompat.from(appContext).notify(NOTIF_ID_UPDATE_AVAILABLE, notification)
-        }.onFailure { err ->
+        } catch (err: SecurityException) {
+            Log.w(TAG, "Missing permission to post update notification: ${err.message}")
+        } catch (err: Exception) {
             Log.w(TAG, "Failed to post update notification: ${err.message}")
         }
     }
@@ -595,9 +618,20 @@ object AppUpdateManager {
             builder.setContentIntent(contentIntent)
         }
 
-        runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+
+        try {
             NotificationManagerCompat.from(context).notify(NOTIF_ID_UPDATE_STATUS, builder.build())
-        }.onFailure { err ->
+        } catch (err: SecurityException) {
+            Log.w(TAG, "Missing permission to post update status notification: ${err.message}")
+        } catch (err: Exception) {
             Log.w(TAG, "Failed to post update status notification: ${err.message}")
         }
     }

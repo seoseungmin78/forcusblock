@@ -123,6 +123,14 @@
     <!-- Home Screen Widget -->
     <string name="widget_focus_status_label">포커스블록 차단 현황</string>
     <string name="widget_focus_status_desc">현재 차단 중인 앱 아이콘이 절전 모드처럼 어둡게 잠금 표시됩니다</string>
+    <string name="widget_status_idle">대기 중</string>
+    <string name="widget_subtitle_default">차단 중인 앱 아이콘이 어둡게 잠금 표시됩니다</string>
+    <string name="widget_empty_hint">포커스블록에서 차단할 앱을 선택해 주세요</string>
+    <string name="widget_blocked_app_1">차단 대상 앱 1</string>
+    <string name="widget_blocked_app_2">차단 대상 앱 2</string>
+    <string name="widget_blocked_app_3">차단 대상 앱 3</string>
+    <string name="widget_blocked_app_4">차단 대상 앱 4</string>
+    <string name="widget_blocked_app_5">차단 대상 앱 5</string>
 
     <!-- Focus Home Launcher -->
     <string name="focus_home_launcher_label">포커스블록 홈</string>

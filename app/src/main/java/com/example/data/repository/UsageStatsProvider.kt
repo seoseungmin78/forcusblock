@@ -257,7 +257,8 @@ class UsageStatsProvider(
             val pkg = event.packageName ?: continue
             if (pkg == "com.android.systemui" || pkg == "android") continue
             @Suppress("DEPRECATION")
-            val isResumed = event.eventType == UsageEvents.Event.ACTIVITY_RESUMED ||
+            val isResumed = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                event.eventType == UsageEvents.Event.ACTIVITY_RESUMED) ||
                 event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
             if (isResumed && event.timeStamp >= latestResumedTime) {
                 latestResumedTime = event.timeStamp

@@ -77,18 +77,25 @@ class BlockShieldOverlayManager(private val appContext: Context) {
 
         val canDrawAppOverlay = runCatching { Settings.canDrawOverlays(appContext) }.getOrDefault(false)
 
-        // Build ordered attempts: prefer TYPE_APPLICATION_OVERLAY if granted (most reliable on One UI),
+        val appOverlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+
+        // Build ordered attempts: prefer app overlay if granted (most reliable on One UI),
         // fall back to TYPE_ACCESSIBILITY_OVERLAY when an AccessibilityService context is available.
         val attempts = buildList {
             if (canDrawAppOverlay) {
-                add(appContext to WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+                add(appContext to appOverlayType)
             }
             if (accessibilityContext != null) {
                 add(accessibilityContext to WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
             }
             if (!canDrawAppOverlay && accessibilityContext == null) {
                 // Best-effort attempt (also exercised in Robolectric where canDrawOverlays may default false)
-                add(appContext to WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+                add(appContext to appOverlayType)
             }
         }
 

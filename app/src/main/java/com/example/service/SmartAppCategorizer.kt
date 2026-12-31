@@ -1,6 +1,5 @@
 package com.example.service
 
-import android.content.pm.ApplicationInfo
 import com.example.data.local.HomeFolderEntity
 import com.example.data.repository.InstalledAppInfo
 
@@ -36,6 +35,17 @@ object SmartAppCategorizer {
     const val CATEGORY_UTILITY = "도구 · 유틸리티"
     const val CATEGORY_SYSTEM = "기본 · 시스템 앱"
     const val CATEGORY_OTHER = "생활 · 기타 앱"
+
+    // Exact AOSP ApplicationInfo.CATEGORY_* integer values (API 26+) for API-24 & JVM test compatibility
+    private const val APP_CAT_GAME = 0
+    private const val APP_CAT_AUDIO = 1
+    private const val APP_CAT_VIDEO = 2
+    private const val APP_CAT_IMAGE = 3
+    private const val APP_CAT_SOCIAL = 4
+    private const val APP_CAT_NEWS = 5
+    private const val APP_CAT_MAPS = 6
+    private const val APP_CAT_PRODUCTIVITY = 7
+    private const val APP_CAT_ACCESSIBILITY = 8
 
     private data class CategorySpec(
         val name: String,
@@ -421,7 +431,7 @@ object SmartAppCategorizer {
             .toSet()
 
         // Layer 1A: Android's official game flag / Play Store game category takes top priority
-        if (app.isGameFlag || app.appCategory == ApplicationInfo.CATEGORY_GAME) {
+        if (app.isGameFlag || app.appCategory == APP_CAT_GAME) {
             return CATEGORY_GAME
         }
 
@@ -436,17 +446,17 @@ object SmartAppCategorizer {
             return matchedRule.name
         }
 
-        // Layer 2: Official Android Play Store ApplicationInfo.category (API 26+)
+        // Layer 2: Official Android Play Store ApplicationInfo.category (populated on API 26+)
         when (app.appCategory) {
-            ApplicationInfo.CATEGORY_GAME -> return CATEGORY_GAME
-            ApplicationInfo.CATEGORY_AUDIO,
-            ApplicationInfo.CATEGORY_VIDEO -> return CATEGORY_MEDIA
-            ApplicationInfo.CATEGORY_IMAGE -> return CATEGORY_PHOTO
-            ApplicationInfo.CATEGORY_SOCIAL -> return CATEGORY_SNS
-            ApplicationInfo.CATEGORY_NEWS -> return CATEGORY_EDUCATION
-            ApplicationInfo.CATEGORY_MAPS -> return CATEGORY_TRANSPORT
-            ApplicationInfo.CATEGORY_PRODUCTIVITY -> return CATEGORY_PRODUCTIVITY
-            ApplicationInfo.CATEGORY_ACCESSIBILITY -> return CATEGORY_UTILITY
+            APP_CAT_GAME -> return CATEGORY_GAME
+            APP_CAT_AUDIO,
+            APP_CAT_VIDEO -> return CATEGORY_MEDIA
+            APP_CAT_IMAGE -> return CATEGORY_PHOTO
+            APP_CAT_SOCIAL -> return CATEGORY_SNS
+            APP_CAT_NEWS -> return CATEGORY_EDUCATION
+            APP_CAT_MAPS -> return CATEGORY_TRANSPORT
+            APP_CAT_PRODUCTIVITY -> return CATEGORY_PRODUCTIVITY
+            APP_CAT_ACCESSIBILITY -> return CATEGORY_UTILITY
         }
 
         // Layer 3: Guaranteed 100% fallback — separate preinstalled/OEM default apps vs downloaded apps

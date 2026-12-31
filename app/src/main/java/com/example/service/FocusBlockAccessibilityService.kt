@@ -39,8 +39,12 @@ class FocusBlockAccessibilityService : AccessibilityService() {
         app.enforcementEngine.refreshSystemExemptPackages()
 
         serviceScope.launch {
-            val essentials = app.appsProvider.resolveDefaultEssentialPackages()
-            app.repository.seedGlobalAllowlistDefaultsIfNeeded(essentials)
+            runCatching {
+                val essentials = app.appsProvider.resolveDefaultEssentialPackages()
+                app.repository.seedGlobalAllowlistDefaultsIfNeeded(essentials)
+            }.onFailure { err ->
+                Log.w(TAG, "Skipped seeding default allowlist: ${err.message}")
+            }
         }
 
         startForegroundMonitorLoop(app)
