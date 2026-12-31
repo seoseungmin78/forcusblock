@@ -309,6 +309,8 @@ class FocusRepository(private val dao: FocusDao) {
 
     suspend fun deleteHomeFolder(id: Long) = dao.deleteHomeFolderById(id)
 
+    suspend fun clearAllHomeFolders() = dao.clearAllHomeFolders()
+
     suspend fun getPomodoroStateSnapshot(): PomodoroStateEntity =
         dao.getPomodoroState() ?: PomodoroStateEntity()
 
@@ -347,7 +349,8 @@ class FocusRepository(private val dao: FocusDao) {
         appPreferences: AppPreferencesEntity? = null,
         homeFolders: List<HomeFolderEntity>? = null,
         contextTriggerConfig: ContextTriggerConfigEntity? = null,
-        earphoneTimerState: EarphoneTimerStateEntity? = null
+        earphoneTimerState: EarphoneTimerStateEntity? = null,
+        emergencyPassEligiblePackagesCsv: String? = null
     ) {
         dao.saveQuickBlockState(quickBlock.copy(id = 1))
         dao.saveGlobalAllowlist(globalAllowlist.copy(id = 1, defaultsInitialized = true))
@@ -385,6 +388,13 @@ class FocusRepository(private val dao: FocusDao) {
 
         if (earphoneTimerState != null) {
             dao.saveEarphoneTimerState(earphoneTimerState.copy(id = 1))
+        }
+
+        if (emergencyPassEligiblePackagesCsv != null) {
+            val existingPass = dao.getEmergencyPassState() ?: EmergencyPassEntity()
+            dao.saveEmergencyPassState(
+                existingPass.copy(id = 1, eligiblePackagesCsv = emergencyPassEligiblePackagesCsv)
+            )
         }
     }
 }

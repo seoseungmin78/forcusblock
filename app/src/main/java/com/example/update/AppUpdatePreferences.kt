@@ -1,6 +1,7 @@
 package com.example.update
 
 import android.content.Context
+import com.example.BuildConfig
 
 /**
  * Persists app update metadata URL, active DownloadManager tracking ID, expected SHA-256,
@@ -14,10 +15,18 @@ class AppUpdatePreferences(context: Context) {
     )
 
     var metadataUrl: String
-        get() = prefs.getString(KEY_METADATA_URL, "")?.trim().orEmpty()
+        get() = prefs.getString(KEY_METADATA_URL, "")
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: BuildConfig.DEFAULT_UPDATE_METADATA_URL
         set(value) {
             prefs.edit().putString(KEY_METADATA_URL, value.trim()).apply()
         }
+
+    fun resetMetadataUrlToDefault(): String {
+        prefs.edit().remove(KEY_METADATA_URL).apply()
+        return BuildConfig.DEFAULT_UPDATE_METADATA_URL
+    }
 
     var activeDownloadId: Long
         get() = prefs.getLong(KEY_ACTIVE_DOWNLOAD_ID, NO_DOWNLOAD_ID)

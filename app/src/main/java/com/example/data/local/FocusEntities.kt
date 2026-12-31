@@ -248,7 +248,9 @@ data class AppPreferencesEntity(
     val themeMode: String = AppThemeMode.SYSTEM.name,
     val colorTheme: String = AppColorTheme.COBALT.name,
     val focusHomeTheme: String = FocusHomeTheme.MIDNIGHT.name,
-    val showBlockedInHome: Boolean = false
+    val showBlockedInHome: Boolean = false,
+    val autoCategorizeNewApps: Boolean = false,
+    val knownCategorizedPackagesCsv: String = ""
 ) {
     val parsedThemeMode: AppThemeMode
         get() = AppThemeMode.fromStored(themeMode)
@@ -258,6 +260,13 @@ data class AppPreferencesEntity(
 
     val parsedFocusHomeTheme: FocusHomeTheme
         get() = FocusHomeTheme.fromStored(focusHomeTheme)
+
+    val knownCategorizedPackages: Set<String>
+        get() = knownCategorizedPackagesCsv
+            .split(",")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
 }
 
 @Entity(tableName = "home_folders")
@@ -331,8 +340,19 @@ data class EmergencyPassEntity(
     val passEndTimeMillis: Long = 0L,
     val cooldownEndTimeMillis: Long = 0L,
     val durationMinutes: Int = 2,
-    val cooldownMinutes: Int = 60
+    val cooldownMinutes: Int = 60,
+    val eligiblePackagesCsv: String = ""
 ) {
+    val eligiblePackages: Set<String>
+        get() = eligiblePackagesCsv
+            .split(",")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+
+    fun isEligibleForPass(packageName: String): Boolean =
+        packageName.isNotBlank() && packageName in eligiblePackages
+
     fun isPassActiveFor(packageName: String, nowMillis: Long = System.currentTimeMillis()): Boolean =
         activePackageName.isNotBlank() &&
             activePackageName == packageName &&

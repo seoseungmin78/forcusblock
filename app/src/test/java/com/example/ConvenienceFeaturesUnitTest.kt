@@ -210,14 +210,66 @@ class ConvenienceFeaturesUnitTest {
     }
 
     @Test
-    fun smartAppCategorizer_groupsKoreanAndGlobalAppsAndSkipsExistingFolders() {
+    fun emergencyPass_restrictsToEligibleAppsAndRecommendsFinanceApps() {
+        val installed = listOf(
+            InstalledAppInfo("viva.republica.toss", "토스", isSystemApp = false),
+            InstalledAppInfo("com.kakaobank.channel", "카카오뱅크", isSystemApp = false),
+            InstalledAppInfo("com.shinhan.sbanking", "신한 SOL뱅크", isSystemApp = false),
+            InstalledAppInfo("com.google.android.youtube", "YouTube", isSystemApp = false),
+            InstalledAppInfo("com.instagram.android", "Instagram", isSystemApp = false),
+            InstalledAppInfo("com.supercell.brawlstars", "브롤스타즈", isSystemApp = false, isGameFlag = true)
+        )
+
+        val recommended = SmartAppCategorizer.findRecommendedFinanceApps(installed)
+        val recommendedPkgs = recommended.map { it.packageName }.toSet()
+        assertEquals(
+            setOf("viva.republica.toss", "com.kakaobank.channel", "com.shinhan.sbanking"),
+            recommendedPkgs
+        )
+
+        val passState = com.example.data.local.EmergencyPassEntity(
+            eligiblePackagesCsv = recommendedPkgs.sorted().joinToString(",")
+        )
+        assertTrue(passState.isEligibleForPass("viva.republica.toss"))
+        assertTrue(passState.isEligibleForPass("com.kakaobank.channel"))
+        assertFalse("YouTube must NOT be eligible unless explicitly registered", passState.isEligibleForPass("com.google.android.youtube"))
+        assertFalse("Instagram must NOT be eligible unless explicitly registered", passState.isEligibleForPass("com.instagram.android"))
+        assertFalse("Games must NOT be eligible unless explicitly registered", passState.isEligibleForPass("com.supercell.brawlstars"))
+
+        val emptyPassState = com.example.data.local.EmergencyPassEntity()
+        assertFalse("Empty eligible list must allow zero apps", emptyPassState.isEligibleForPass("viva.republica.toss"))
+    }
+
+    @Test
+    fun smartAppCategorizer_groupsAllPlayStoreAndSystemAppsWithZeroLeftovers() {
         val installed = listOf(
             InstalledAppInfo("viva.republica.toss", "토스", isSystemApp = false),
             InstalledAppInfo("com.kakaobank.channel", "카카오뱅크", isSystemApp = false),
             InstalledAppInfo("com.Slack", "Slack", isSystemApp = false),
             InstalledAppInfo("com.kakao.talk", "카카오톡", isSystemApp = false),
             InstalledAppInfo("com.nhn.android.nmap", "네이버 지도", isSystemApp = false),
-            InstalledAppInfo("com.android.chrome", "Chrome", isSystemApp = false)
+            InstalledAppInfo("com.android.chrome", "Chrome", isSystemApp = false),
+            InstalledAppInfo(
+                packageName = "com.unknown.indie.dungeon",
+                appName = "어드벤처 퀘스트",
+                isSystemApp = false,
+                appCategory = android.content.pm.ApplicationInfo.CATEGORY_GAME,
+                isGameFlag = true
+            ),
+            InstalledAppInfo(
+                packageName = "com.unknown.playstore.musicbox",
+                appName = "MeloBox",
+                isSystemApp = false,
+                appCategory = android.content.pm.ApplicationInfo.CATEGORY_AUDIO
+            ),
+            InstalledAppInfo("com.coupang.mobile", "쿠팡", isSystemApp = false),
+            InstalledAppInfo("com.instagram.android", "Instagram", isSystemApp = false),
+            InstalledAppInfo("com.sec.android.app.camera", "카메라", isSystemApp = true, isPreinstalled = true),
+            InstalledAppInfo("com.sec.android.app.shealth", "삼성 헬스", isSystemApp = false, isPreinstalled = true),
+            InstalledAppInfo("com.duolingo", "Duolingo", isSystemApp = false),
+            InstalledAppInfo("com.android.settings", "설정", isSystemApp = true, isPreinstalled = true),
+            InstalledAppInfo("com.samsung.android.voc", "Samsung Members", isSystemApp = false, isPreinstalled = true),
+            InstalledAppInfo("com.custom.niche.helper", "우리동네 공구함", isSystemApp = false)
         )
 
         val existing = listOf(
@@ -228,14 +280,32 @@ class ConvenienceFeaturesUnitTest {
             )
         )
 
-        val suggestions = SmartAppCategorizer.suggestFolders(installed, existing)
-        val byName = suggestions.associateBy { it.name }
+        // Incremental mode skips Chrome (already in existing folder) and classifies every other app
+        val incremental = SmartAppCategorizer.suggestFolders(installed, existing, includeAllApps = false)
+        val incByName = incremental.associateBy { it.name }
+        assertEquals(installed.size - 1, incremental.sumOf { it.apps.size })
+        assertEquals(2, incByName[SmartAppCategorizer.CATEGORY_FINANCE]?.apps?.size)
+        assertTrue(incByName[SmartAppCategorizer.CATEGORY_PRODUCTIVITY]?.apps?.any { it.packageName == "com.Slack" } == true)
+        assertTrue(incByName[SmartAppCategorizer.CATEGORY_MESSENGER]?.apps?.any { it.packageName == "com.kakao.talk" } == true)
+        assertTrue(incByName[SmartAppCategorizer.CATEGORY_TRANSPORT]?.apps?.any { it.packageName == "com.nhn.android.nmap" } == true)
+        assertTrue(incByName[SmartAppCategorizer.CATEGORY_GAME]?.apps?.any { it.packageName == "com.unknown.indie.dungeon" } == true)
+        assertTrue(incByName[SmartAppCategorizer.CATEGORY_MEDIA]?.apps?.any { it.packageName == "com.unknown.playstore.musicbox" } == true)
+        assertTrue(incByName[SmartAppCategorizer.CATEGORY_SHOPPING]?.apps?.any { it.packageName == "com.coupang.mobile" } == true)
+        assertTrue(incByName[SmartAppCategorizer.CATEGORY_SNS]?.apps?.any { it.packageName == "com.instagram.android" } == true)
+        assertTrue(incByName[SmartAppCategorizer.CATEGORY_PHOTO]?.apps?.any { it.packageName == "com.sec.android.app.camera" } == true)
+        assertTrue(incByName[SmartAppCategorizer.CATEGORY_HEALTH]?.apps?.any { it.packageName == "com.sec.android.app.shealth" } == true)
+        assertTrue(incByName[SmartAppCategorizer.CATEGORY_EDUCATION]?.apps?.any { it.packageName == "com.duolingo" } == true)
+        assertEquals(2, incByName[SmartAppCategorizer.CATEGORY_SYSTEM]?.apps?.size)
+        assertTrue(incByName[SmartAppCategorizer.CATEGORY_OTHER]?.apps?.any { it.packageName == "com.custom.niche.helper" } == true)
+        assertNull("Chrome is already folderized so Utility folder should not be suggested", incByName[SmartAppCategorizer.CATEGORY_UTILITY])
 
-        assertTrue("Finance folder should include Toss & KakaoBank", byName["금융 · 결제"]?.apps?.size == 2)
-        assertTrue("Work folder should include Slack", byName["업무 · 생산성"]?.apps?.any { it.packageName == "com.Slack" } == true)
-        assertTrue("Messenger folder should include KakaoTalk", byName["메신저 · 소통"]?.apps?.any { it.packageName == "com.kakao.talk" } == true)
-        assertTrue("Transport folder should include Naver Map", byName["교통 · 지도 · 생활"]?.apps?.any { it.packageName == "com.nhn.android.nmap" } == true)
-        assertNull("Chrome is already folderized so Util folder should not be suggested", byName["유틸 · 도구"])
+        // Full fresh mode covers 100% of installed apps including Chrome
+        val full = SmartAppCategorizer.suggestFolders(installed, existing, includeAllApps = true)
+        assertEquals(installed.size, full.sumOf { it.apps.size })
+        assertTrue(
+            full.first { it.name == SmartAppCategorizer.CATEGORY_UTILITY }
+                .apps.any { it.packageName == "com.android.chrome" }
+        )
     }
 
     @Test

@@ -64,7 +64,7 @@ object AppUpdateManager {
     private const val MAX_METADATA_BYTES = 64 * 1024
     private const val CONNECT_TIMEOUT_MS = 10_000
     private const val READ_TIMEOUT_MS = 10_000
-    private const val MAX_HTTPS_REDIRECTS = 3
+    private const val MAX_HTTPS_REDIRECTS = 6
 
     private val _events = MutableStateFlow(AppUpdateEvent())
     val events: StateFlow<AppUpdateEvent> = _events.asStateFlow()
@@ -159,6 +159,7 @@ object AppUpdateManager {
                         instanceFollowRedirects = false
                         setRequestProperty("Accept", "application/json")
                         setRequestProperty("Cache-Control", "no-cache")
+                        setRequestProperty("User-Agent", "FocusBlock/${BuildConfig.VERSION_NAME}")
                     }
                     try {
                         val code = connection.responseCode
@@ -170,6 +171,11 @@ object AppUpdateManager {
                             currentUrl = URL(URL(currentUrl), location).toString()
                             redirects++
                             continue
+                        }
+                        if (code == 404) {
+                            throw IllegalStateException(
+                                "latest.json을 찾을 수 없습니다 (HTTP 404). GitHub Releases 배포 완료 여부와 저장소 공개(Public) 설정을 확인해 주세요."
+                            )
                         }
                         require(code in 200..299) {
                             "업데이트 서버 응답 오류 (HTTP $code)"

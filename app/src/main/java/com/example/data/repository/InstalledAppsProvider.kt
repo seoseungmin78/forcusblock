@@ -13,7 +13,10 @@ import java.util.concurrent.ConcurrentHashMap
 data class InstalledAppInfo(
     val packageName: String,
     val appName: String,
-    val isSystemApp: Boolean
+    val isSystemApp: Boolean,
+    val appCategory: Int = ApplicationInfo.CATEGORY_UNDEFINED,
+    val isGameFlag: Boolean = false,
+    val isPreinstalled: Boolean = isSystemApp
 )
 
 class InstalledAppsProvider(private val context: Context) {
@@ -39,13 +42,27 @@ class InstalledAppsProvider(private val context: Context) {
             if (pkg == selfPkg || !seen.add(pkg)) continue
             val label = info.loadLabel(pm).toString().takeIf { it.isNotBlank() } ?: pkg
             val appInfo = info.activityInfo.applicationInfo
-            val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
+            val isPreinstalled = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+            val isSystem = isPreinstalled &&
                 (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
+            val appCategory = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                appInfo.category
+            } else {
+                ApplicationInfo.CATEGORY_UNDEFINED
+            }
+            @Suppress("DEPRECATION")
+            val isLegacyGame = (appInfo.flags and ApplicationInfo.FLAG_IS_GAME) != 0
+            val isGame = isLegacyGame ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && appCategory == ApplicationInfo.CATEGORY_GAME)
+
             results.add(
                 InstalledAppInfo(
                     packageName = pkg,
                     appName = label,
-                    isSystemApp = isSystem
+                    isSystemApp = isSystem,
+                    appCategory = appCategory,
+                    isGameFlag = isGame,
+                    isPreinstalled = isPreinstalled
                 )
             )
         }

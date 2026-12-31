@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
   actions: write
 
 jobs:
@@ -169,9 +169,10 @@ jobs:
       - name: Build Debug APK
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleDebug
+          ./gradlew :app:assembleDebug \
+            -PupdateMetadataUrl="https://github.com/${{ github.repository }}/releases/latest/download/latest.json"
 
-      - name: Verify APK signature & prepare versioned APK
+      - name: Verify APK signature, prepare versioned APK & latest.json
         id: verify-apk
         run: |
           set -euo pipefail
@@ -183,23 +184,46 @@ jobs:
           BADGING=$("$AAPT2" dump badging "$APK_PATH" | head -n 1)
           VER_CODE=$(printf '%s\n' "$BADGING" | sed -nE "s/.*versionCode='([^']+)'.*/\1/p")
           VER_NAME=$(printf '%s\n' "$BADGING" | sed -nE "s/.*versionName='([^']+)'.*/\1/p")
-          VER_CODE="${VER_CODE:-unknown}"
-          VER_NAME="${VER_NAME:-unknown}"
+          VER_CODE="${VER_CODE:-1}"
+          VER_NAME="${VER_NAME:-0.0.0}"
 
           APK_FILENAME="FocusBlock-v${VER_NAME}-vc${VER_CODE}.apk"
           ARTIFACT_NAME="FocusBlock-v${VER_NAME}"
+          RELEASE_TAG="v${VER_NAME}"
           STAGED_APK="/tmp/staged-apk/${APK_FILENAME}"
+          STAGED_LATEST_JSON="/tmp/staged-apk/latest.json"
           rm -rf /tmp/staged-apk
           mkdir -p /tmp/staged-apk
           cp "$APK_PATH" "$STAGED_APK"
 
+          APK_SHA256=$(sha256sum "$STAGED_APK" | awk '{print $1}')
+          APK_DOWNLOAD_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/${APK_FILENAME}"
+          METADATA_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/latest.json"
+
+          cat > "$STAGED_LATEST_JSON" <<EOF
+          {
+            "versionCode": ${VER_CODE},
+            "versionName": "${VER_NAME}",
+            "apkUrl": "${APK_DOWNLOAD_URL}",
+            "sha256": "${APK_SHA256}"
+          }
+          EOF
+
+          echo "ver_code=${VER_CODE}" >> "$GITHUB_OUTPUT"
+          echo "ver_name=${VER_NAME}" >> "$GITHUB_OUTPUT"
+          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
           echo "apk_filename=${APK_FILENAME}" >> "$GITHUB_OUTPUT"
           echo "artifact_name=${ARTIFACT_NAME}" >> "$GITHUB_OUTPUT"
           echo "staged_apk=${STAGED_APK}" >> "$GITHUB_OUTPUT"
+          echo "staged_latest_json=${STAGED_LATEST_JSON}" >> "$GITHUB_OUTPUT"
+          echo "apk_sha256=${APK_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "metadata_url=${METADATA_URL}" >> "$GITHUB_OUTPUT"
 
           {
             echo "## FocusBlock APK Build Summary"
             echo "- **Artifact / File**: \`${ARTIFACT_NAME}\` → \`${APK_FILENAME}\`"
+            echo "- **Update Metadata URL**: \`${METADATA_URL}\`"
+            echo "- **APK SHA-256**: \`${APK_SHA256}\`"
             echo "- **Package**: \`$BADGING\`"
             echo "- **Signing Key Source**: \`${{ steps.prepare-keystore.outputs.source }}\`"
             echo "- **Certificate SHA-256**: \`${{ steps.prepare-keystore.outputs.sha256 }}\`"
@@ -210,6 +234,31 @@ jobs:
               echo "> **안내**: 새 서명 키가 생성되어 캐시에 저장되었습니다. 기존에 다른 서명으로 설치된 앱이 있다면 **이번 1회만** 삭제 후 설치해 주세요. 이후 빌드부터는 같은 서명으로 덮어쓰기 업데이트됩니다."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish GitHub Release (APK + latest.json)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.verify-apk.outputs.release_tag }}"
+          APK_FILE="${{ steps.verify-apk.outputs.staged_apk }}"
+          LATEST_JSON="${{ steps.verify-apk.outputs.staged_latest_json }}"
+          VER_NAME="${{ steps.verify-apk.outputs.ver_name }}"
+          VER_CODE="${{ steps.verify-apk.outputs.ver_code }}"
+          APK_SHA256="${{ steps.verify-apk.outputs.apk_sha256 }}"
+          METADATA_URL="${{ steps.verify-apk.outputs.metadata_url }}"
+
+          NOTES=$(printf 'FocusBlock v%s (versionCode %s)\n\n- Update Metadata URL: %s\n- APK SHA-256: `%s`' "$VER_NAME" "$VER_CODE" "$METADATA_URL" "$APK_SHA256")
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_FILE" "$LATEST_JSON" --clobber
+            gh release edit "$TAG" --title "FocusBlock v${VER_NAME}" --notes "$NOTES" --latest
+          else
+            gh release create "$TAG" "$APK_FILE" "$LATEST_JSON" \
+              --title "FocusBlock v${VER_NAME}" \
+              --notes "$NOTES" \
+              --latest
+          fi
 
       - name: Upload FocusBlock APK
         uses: actions/upload-artifact@v4

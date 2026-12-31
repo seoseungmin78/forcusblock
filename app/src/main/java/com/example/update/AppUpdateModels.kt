@@ -47,7 +47,8 @@ data class AppUpdateUiState(
     val statusMessage: String? = null,
     val canInstallPackages: Boolean = true,
     val hasNotificationPermission: Boolean = true,
-    val showInstallPermissionDialog: Boolean = false
+    val showInstallPermissionDialog: Boolean = false,
+    val showUpdateAvailableDialog: Boolean = false
 )
 
 /**

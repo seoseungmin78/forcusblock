@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.update.AppUpdateMetadata
 import com.example.update.AppUpdateUiState
 
 @Composable
@@ -364,6 +365,65 @@ fun InstallPermissionRequiredDialog(
             TextButton(
                 onClick = onDismiss,
                 modifier = Modifier.testTag("install_perm_dialog_dismiss")
+            ) {
+                Text("나중에")
+            }
+        }
+    )
+}
+
+@Composable
+fun UpdateAvailableDialog(
+    currentVersionName: String,
+    metadata: AppUpdateMetadata,
+    onDownloadNow: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.SystemUpdate,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
+        title = {
+            Text(
+                text = "새 버전 업데이트 (v${metadata.versionName})",
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "현재 v$currentVersionName → 새 버전 v${metadata.versionName} (빌드 ${metadata.versionCode})으로 업데이트할 수 있습니다."
+                )
+                Text(
+                    text = "지금 업데이트를 누르면 APK를 다운로드하고 SHA-256 검증 후 설치 화면을 바로 엽니다.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDownloadNow,
+                modifier = Modifier.testTag("update_dialog_confirm_download")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Download,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("지금 업데이트", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("update_dialog_dismiss")
             ) {
                 Text("나중에")
             }

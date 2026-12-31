@@ -286,6 +286,7 @@ object FocusSettingsBackupManager {
                     put("colorTheme", appPrefs.colorTheme)
                     put("focusHomeTheme", appPrefs.focusHomeTheme)
                     put("showBlockedInHome", appPrefs.showBlockedInHome)
+                    put("autoCategorizeNewApps", appPrefs.autoCategorizeNewApps)
                 }
             )
 
@@ -330,6 +331,11 @@ object FocusSettingsBackupManager {
                     put("vibrationEnabled", earphoneTimer.vibrationEnabled)
                     put("vibrationPattern", earphoneTimer.vibrationPattern)
                 }
+            )
+
+            put(
+                "emergencyPassEligiblePackagesCsv",
+                repository.getEmergencyPassStateSnapshot().eligiblePackagesCsv
             )
         }
 
@@ -460,7 +466,8 @@ object FocusSettingsBackupManager {
                 focusHomeTheme = FocusHomeTheme.fromStored(
                     prefsObj.optString("focusHomeTheme", FocusHomeTheme.MIDNIGHT.name)
                 ).name,
-                showBlockedInHome = prefsObj.optBoolean("showBlockedInHome", false)
+                showBlockedInHome = prefsObj.optBoolean("showBlockedInHome", false),
+                autoCategorizeNewApps = prefsObj.optBoolean("autoCategorizeNewApps", false)
             )
         } else {
             null
@@ -522,6 +529,12 @@ object FocusSettingsBackupManager {
             null
         }
 
+        val restoredEmergencyEligibleCsv = if (root.has("emergencyPassEligiblePackagesCsv")) {
+            root.optString("emergencyPassEligiblePackagesCsv", "")
+        } else {
+            null
+        }
+
         repository.restoreAllFromBackup(
             quickBlock = restoredQuick,
             globalAllowlist = restoredAllowlist,
@@ -532,7 +545,8 @@ object FocusSettingsBackupManager {
             appPreferences = restoredPrefs,
             homeFolders = restoredFolders,
             contextTriggerConfig = restoredTriggers,
-            earphoneTimerState = restoredTimer
+            earphoneTimerState = restoredTimer,
+            emergencyPassEligiblePackagesCsv = restoredEmergencyEligibleCsv
         )
 
         return SettingsBackupSummary(

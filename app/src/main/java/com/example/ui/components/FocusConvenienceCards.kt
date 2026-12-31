@@ -17,9 +17,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountBalance
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -28,6 +32,7 @@ import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
@@ -67,6 +72,7 @@ import com.example.data.local.PomodoroPhase
 import com.example.data.repository.InstalledAppInfo
 import com.example.data.repository.InstalledAppsProvider
 import com.example.service.FocusRuleEvaluator
+import com.example.service.SmartAppCategorizer
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.viewmodel.FocusUiState
 
@@ -279,30 +285,47 @@ fun PomodoroRoutineCard(
 }
 
 /**
- * 1-time Emergency Temporary Unlock Pass card (with cooldown) for bank/auth/urgent apps.
+ * 1-time Emergency Temporary Unlock Pass card (with cooldown).
+ * Strictly restricted to pre-registered apps (e.g., finance/banking/auth apps) so tempting
+ * distractions (YouTube/SNS/games) can never be unlocked easily during focus or Strict Mode.
  */
 @Composable
 fun EmergencyPassCard(
     uiState: FocusUiState,
     appsProvider: InstalledAppsProvider,
     onActivateEmergencyPass: (packageName: String, appName: String, durationMinutes: Int) -> Unit,
+    onUpdateEligiblePackages: (Set<String>) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showPickerDialog by remember { mutableStateOf(false) }
+    var showManageDialog by remember { mutableStateOf(false) }
 
     val pass = uiState.emergencyPass
     val isPassActive = pass.isAnyPassActive(uiState.nowMillis)
     val isInCooldown = pass.isInCooldown(uiState.nowMillis)
+    val eligiblePackages = pass.eligiblePackages
+    val isStrictLocked = uiState.isStrictModeLocked
 
-    val currentlyBlockedApps = remember(
+    val eligibleCurrentlyBlockedApps = remember(
         uiState.installedApps,
         uiState.quickBlock,
         uiState.profiles,
         uiState.globalAllowlist,
         uiState.emergencyPass,
-        uiState.nowMillis
+        uiState.nowMillis,
+        eligiblePackages
     ) {
-        uiState.installedApps.filter { uiState.isPackageCurrentlyBlocked(it.packageName) }
+        if (eligiblePackages.isEmpty()) {
+            emptyList()
+        } else {
+            uiState.installedApps.filter {
+                it.packageName in eligiblePackages && uiState.isPackageCurrentlyBlocked(it.packageName)
+            }
+        }
+    }
+
+    val recommendedFinanceApps = remember(uiState.installedApps) {
+        SmartAppCategorizer.findRecommendedFinanceApps(uiState.installedApps)
     }
 
     Card(
@@ -319,84 +342,131 @@ fun EmergencyPassCard(
             .fillMaxWidth()
             .testTag("emergency_pass_card")
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(18.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(42.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(
-                        when {
-                            isPassActive -> MaterialTheme.colorScheme.secondary
-                            isInCooldown -> MaterialTheme.colorScheme.surfaceVariant
-                            else -> MaterialTheme.colorScheme.tertiaryContainer
-                        }
-                    ),
-                contentAlignment = Alignment.Center
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Key,
-                    contentDescription = null,
-                    tint = when {
-                        isPassActive -> MaterialTheme.colorScheme.onSecondary
-                        isInCooldown -> MaterialTheme.colorScheme.onSurfaceVariant
-                        else -> MaterialTheme.colorScheme.onTertiaryContainer
-                    },
-                    modifier = Modifier.size(22.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            when {
+                                isPassActive -> MaterialTheme.colorScheme.secondary
+                                isInCooldown -> MaterialTheme.colorScheme.surfaceVariant
+                                else -> MaterialTheme.colorScheme.tertiaryContainer
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Key,
+                        contentDescription = null,
+                        tint = when {
+                            isPassActive -> MaterialTheme.colorScheme.onSecondary
+                            isInCooldown -> MaterialTheme.colorScheme.onSurfaceVariant
+                            else -> MaterialTheme.colorScheme.onTertiaryContainer
+                        },
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = when {
+                            isPassActive ->
+                                "'${pass.activeAppName}' 긴급 해제 중 · ${FocusRuleEvaluator.formatDurationHms(pass.remainingPassMillis(uiState.nowMillis))}"
+                            isInCooldown ->
+                                "긴급 해제권 쿨다운 · ${FocusRuleEvaluator.formatKoreanDuration(pass.remainingCooldownMillis(uiState.nowMillis))} 남음"
+                            else ->
+                                "긴급 1회 일시 해제권"
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = when {
+                            isPassActive ->
+                                "시간이 끝나면 자동으로 다시 차단되며 ${pass.cooldownMinutes}분 쿨다운이 적용됩니다"
+                            isInCooldown ->
+                                "남용 방지를 위해 쿨다운이 끝나면 다시 사용할 수 있습니다"
+                            eligiblePackages.isEmpty() ->
+                                "미리 등록한 앱만 해제권을 쓸 수 있어요. 금융·결제 등 꼭 필요한 앱만 등록하세요"
+                            eligibleCurrentlyBlockedApps.isEmpty() ->
+                                "등록된 허용 앱 ${eligiblePackages.size}개 중 현재 차단 중인 앱이 없습니다 (미등록 앱은 해제 불가)"
+                            else ->
+                                "등록된 허용 앱 중 차단 중인 ${eligibleCurrentlyBlockedApps.size}개만 1~3분간 임시 해제 가능"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
 
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = when {
-                        isPassActive ->
-                            "'${pass.activeAppName}' 긴급 해제 중 · ${FocusRuleEvaluator.formatDurationHms(pass.remainingPassMillis(uiState.nowMillis))}"
-                        isInCooldown ->
-                            "긴급 해제권 쿨다운 · ${FocusRuleEvaluator.formatKoreanDuration(pass.remainingCooldownMillis(uiState.nowMillis))} 남음"
-                        else ->
-                            "긴급 1회 일시 해제권"
-                    },
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = when {
-                        isPassActive -> "시간이 끝나면 자동으로 다시 차단되며 ${pass.cooldownMinutes}분 쿨다운이 적용됩니다"
-                        isInCooldown -> "남용 방지를 위해 쿨다운이 끝나면 다시 사용할 수 있습니다"
-                        currentlyBlockedApps.isEmpty() -> "차단 중인 앱이 있을 때 결제·인증 앱 1개만 1~3분간 임시 허용합니다"
-                        else -> "현재 차단 중인 ${currentlyBlockedApps.size}개 앱 중 1개만 1~3분간 안전하게 잠금 해제"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            OutlinedButton(
-                onClick = { showPickerDialog = true },
-                enabled = !isPassActive && !isInCooldown && currentlyBlockedApps.isNotEmpty(),
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                modifier = Modifier.testTag("emergency_pass_open_button")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    when {
-                        isPassActive -> "사용 중"
-                        isInCooldown -> "대기"
-                        else -> "해제권"
+                OutlinedButton(
+                    onClick = { showManageDialog = true },
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("emergency_pass_manage_button")
+                ) {
+                    if (isStrictLocked) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
                     }
-                )
+                    Text(
+                        text = "허용 앱 (${eligiblePackages.size})",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Button(
+                    onClick = { showPickerDialog = true },
+                    enabled = !isPassActive && !isInCooldown && eligibleCurrentlyBlockedApps.isNotEmpty(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.tertiary,
+                        contentColor = MaterialTheme.colorScheme.onTertiary
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("emergency_pass_open_button")
+                ) {
+                    Text(
+                        when {
+                            isPassActive -> "사용 중"
+                            isInCooldown -> "쿨다운 대기"
+                            else -> "해제권 사용"
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
 
     if (showPickerDialog) {
         EmergencyPassPickerDialog(
-            blockedApps = currentlyBlockedApps,
+            blockedApps = eligibleCurrentlyBlockedApps,
             appsProvider = appsProvider,
             cooldownMinutes = pass.cooldownMinutes,
             onConfirm = { app, minutes ->
@@ -404,6 +474,330 @@ fun EmergencyPassCard(
                 onActivateEmergencyPass(app.packageName, app.appName, minutes)
             },
             onDismiss = { showPickerDialog = false }
+        )
+    }
+
+    if (showManageDialog) {
+        EmergencyPassManageDialog(
+            installedApps = uiState.installedApps,
+            isLoadingApps = uiState.isLoadingApps,
+            recommendedFinanceApps = recommendedFinanceApps,
+            initialEligiblePackages = eligiblePackages,
+            isStrictLocked = isStrictLocked,
+            appsProvider = appsProvider,
+            onSave = { updated ->
+                showManageDialog = false
+                onUpdateEligiblePackages(updated)
+            },
+            onDismiss = { showManageDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun EmergencyPassManageDialog(
+    installedApps: List<InstalledAppInfo>,
+    isLoadingApps: Boolean,
+    recommendedFinanceApps: List<InstalledAppInfo>,
+    initialEligiblePackages: Set<String>,
+    isStrictLocked: Boolean,
+    appsProvider: InstalledAppsProvider,
+    onSave: (Set<String>) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var selectedPackages by remember(initialEligiblePackages) {
+        mutableStateOf(initialEligiblePackages)
+    }
+    var showFullAppPicker by remember { mutableStateOf(false) }
+
+    val financePkgSet = remember(recommendedFinanceApps) {
+        recommendedFinanceApps.map { it.packageName }.toSet()
+    }
+    val allFinanceSelected = financePkgSet.isNotEmpty() && financePkgSet.all { it in selectedPackages }
+    val customNonFinanceApps = remember(installedApps, selectedPackages, financePkgSet) {
+        installedApps
+            .filter { it.packageName in selectedPackages && it.packageName !in financePkgSet }
+            .sortedBy { it.appName.lowercase() }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.AccountBalance,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.secondary
+            )
+        },
+        title = { Text("해제권 허용 앱 설정") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 400.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "여기에 미리 등록한 앱만 차단 중 긴급 해제권(1~3분)을 쓸 수 있습니다. 미등록 앱(유튜브·게임·SNS 등)은 해제권으로도 열리지 않습니다.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (isStrictLocked) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "엄격 모드 작동 중에는 허용 앱을 변경할 수 없습니다.",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                        }
+                    }
+                }
+
+                // Finance & Payment Apps Recommendation Section
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "금융 · 결제 앱 추천 (${recommendedFinanceApps.size}개)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "은행·카드·페이·증권·인증 앱을 빠르게 등록하세요",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        if (recommendedFinanceApps.isEmpty()) {
+                            Text(
+                                text = "감지된 금융·결제 앱이 없습니다. 아래 버튼에서 직접 앱을 선택할 수 있습니다.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            OutlinedButton(
+                                onClick = {
+                                    selectedPackages = if (allFinanceSelected) {
+                                        selectedPackages - financePkgSet
+                                    } else {
+                                        selectedPackages + financePkgSet
+                                    }
+                                },
+                                enabled = !isStrictLocked,
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("emergency_pass_toggle_all_finance_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    if (allFinanceSelected) {
+                                        "추천 금융 앱 전체 해제"
+                                    } else {
+                                        "추천 금융 앱 전체 등록 (${recommendedFinanceApps.size}개)"
+                                    }
+                                )
+                            }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                recommendedFinanceApps.forEach { app ->
+                                    val isChecked = app.packageName in selectedPackages
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(
+                                                if (isChecked) {
+                                                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                                                } else {
+                                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.75f)
+                                                }
+                                            )
+                                            .clickable(enabled = !isStrictLocked) {
+                                                selectedPackages = if (isChecked) {
+                                                    selectedPackages - app.packageName
+                                                } else {
+                                                    selectedPackages + app.packageName
+                                                }
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                                            .testTag("emergency_finance_rec_${app.packageName}"),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        AppIconView(
+                                            packageName = app.packageName,
+                                            appName = app.appName,
+                                            appsProvider = appsProvider,
+                                            size = 30.dp
+                                        )
+                                        Text(
+                                            text = app.appName,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = if (isChecked) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Icon(
+                                            imageVector = if (isChecked) {
+                                                Icons.Rounded.CheckCircle
+                                            } else {
+                                                Icons.Rounded.RadioButtonUnchecked
+                                            },
+                                            contentDescription = if (isChecked) "등록됨" else "미등록",
+                                            tint = if (isChecked) {
+                                                MaterialTheme.colorScheme.secondary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                            },
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Additional manually selected non-finance apps
+                if (customNonFinanceApps.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "직접 추가한 기타 허용 앱 (${customNonFinanceApps.size}개)",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        customNonFinanceApps.forEach { app ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                                    .clickable(enabled = !isStrictLocked) {
+                                        selectedPackages = selectedPackages - app.packageName
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                AppIconView(
+                                    packageName = app.packageName,
+                                    appName = app.appName,
+                                    appsProvider = appsProvider,
+                                    size = 28.dp
+                                )
+                                Text(
+                                    text = app.appName,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = "등록됨",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = { showFullAppPicker = true },
+                    enabled = !isStrictLocked,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("emergency_pass_pick_other_apps_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("전체 앱에서 직접 선택 · 편집")
+                }
+            }
+        },
+        confirmButton = {
+            if (!isStrictLocked) {
+                Button(
+                    onClick = { onSave(selectedPackages) },
+                    modifier = Modifier.testTag("emergency_pass_manage_save_button")
+                ) {
+                    Text("저장 (${selectedPackages.size}개)")
+                }
+            } else {
+                TextButton(onClick = onDismiss) {
+                    Text("확인")
+                }
+            }
+        },
+        dismissButton = {
+            if (!isStrictLocked) {
+                TextButton(onClick = onDismiss) {
+                    Text("취소")
+                }
+            }
+        }
+    )
+
+    if (showFullAppPicker) {
+        AppPickerSheet(
+            installedApps = installedApps,
+            isLoadingApps = isLoadingApps,
+            initialSelection = selectedPackages,
+            appsProvider = appsProvider,
+            mode = AppPickerMode.EMERGENCY_PASS_APPS,
+            onDismiss = { showFullAppPicker = false },
+            onConfirm = { picked ->
+                selectedPackages = picked
+                showFullAppPicker = false
+            }
         )
     }
 }
@@ -432,7 +826,7 @@ private fun EmergencyPassPickerDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    text = "선택한 앱 1개만 잠시 차단을 해제하고 만료 즉시 다시 잠급니다. (사용 후 ${cooldownMinutes}분 쿨다운)",
+                    text = "미리 등록한 해제권 허용 앱 중 현재 차단 중인 앱만 표시됩니다. 1개만 잠시 해제하고 만료 즉시 다시 잠급니다. (사용 후 ${cooldownMinutes}분 쿨다운)",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

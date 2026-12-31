@@ -126,6 +126,7 @@ fun HomeScreen(
     onStartPomodoro: (Int, Int, Int) -> Unit = { _, _, _ -> },
     onStopPomodoro: () -> Unit = {},
     onActivateEmergencyPass: (String, String, Int) -> Unit = { _, _, _ -> },
+    onUpdateEmergencyPassEligiblePackages: (Set<String>) -> Unit = {},
     onRequestAddQuickTile: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -376,7 +377,8 @@ fun HomeScreen(
                 EmergencyPassCard(
                     uiState = uiState,
                     appsProvider = appsProvider,
-                    onActivateEmergencyPass = onActivateEmergencyPass
+                    onActivateEmergencyPass = onActivateEmergencyPass,
+                    onUpdateEligiblePackages = onUpdateEmergencyPassEligiblePackages
                 )
             }
 

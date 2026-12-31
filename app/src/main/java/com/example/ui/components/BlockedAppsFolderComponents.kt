@@ -295,7 +295,7 @@ fun ExpandedBlockedAppsFolderDialog(
                     }
                 } else {
                     Text(
-                        text = "앱을 누르면 긴급 1회 일시 해제(1~3분)를 바로 사용할 수 있습니다.",
+                        text = "열쇠 표시가 있는 미리 등록된 앱(금융·필수 앱)만 긴급 1회 일시 해제(1~3분)를 사용할 수 있습니다.",
                         style = MaterialTheme.typography.labelSmall,
                         color = themeStyle.secondaryText
                     )
@@ -310,6 +310,7 @@ fun ExpandedBlockedAppsFolderDialog(
                     ) {
                         items(blockedApps, key = { it.packageName }) { appInfo ->
                             val isSelected = selectedApp?.packageName == appInfo.packageName
+                            val isEligible = pass.isEligibleForPass(appInfo.packageName)
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -331,13 +332,33 @@ fun ExpandedBlockedAppsFolderDialog(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                AppIconView(
-                                    packageName = appInfo.packageName,
-                                    appName = appInfo.appName,
-                                    appsProvider = appsProvider,
-                                    size = 52.dp,
-                                    isBlocked = true
-                                )
+                                Box {
+                                    AppIconView(
+                                        packageName = appInfo.packageName,
+                                        appName = appInfo.appName,
+                                        appsProvider = appsProvider,
+                                        size = 52.dp,
+                                        isBlocked = true
+                                    )
+                                    if (isEligible) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .size(18.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.secondary)
+                                                .border(1.5.dp, themeStyle.cardSurface, CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Key,
+                                                contentDescription = "해제권 허용 앱",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(10.dp)
+                                            )
+                                        }
+                                    }
+                                }
                                 Text(
                                     text = appInfo.appName,
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
@@ -355,6 +376,7 @@ fun ExpandedBlockedAppsFolderDialog(
                 // Inline 1-tap Emergency Pass panel when a blocked app is tapped
                 val tapped = selectedApp
                 if (tapped != null) {
+                    val isTappedEligible = pass.isEligibleForPass(tapped.packageName)
                     Surface(
                         color = themeStyle.chipSurface,
                         shape = RoundedCornerShape(16.dp),
@@ -371,13 +393,17 @@ fun ExpandedBlockedAppsFolderDialog(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Key,
+                                    imageVector = if (isTappedEligible) Icons.Rounded.Key else Icons.Rounded.Lock,
                                     contentDescription = null,
                                     tint = BLOCKED_FOLDER_TINT,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
-                                    text = "'${tapped.appName}' 긴급 1회 해제",
+                                    text = if (isTappedEligible) {
+                                        "'${tapped.appName}' 긴급 1회 해제"
+                                    } else {
+                                        "'${tapped.appName}' 해제권 미등록 앱"
+                                    },
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = themeStyle.primaryText,
@@ -387,6 +413,14 @@ fun ExpandedBlockedAppsFolderDialog(
                             }
 
                             when {
+                                !isTappedEligible -> {
+                                    Text(
+                                        text = "미리 등록된 해제권 허용 앱만 임시 해제할 수 있습니다. 금융·필수 앱이라면 '빠른 차단 → 긴급 해제권 → 허용 앱'에서 미리 등록해 두세요.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = themeStyle.secondaryText
+                                    )
+                                }
+
                                 isPassActive -> {
                                     Text(
                                         text = "현재 '${pass.activeAppName}' 긴급 해제 사용 중 (${FocusRuleEvaluator.formatDurationHms(pass.remainingPassMillis(uiState.nowMillis))} 남음)",

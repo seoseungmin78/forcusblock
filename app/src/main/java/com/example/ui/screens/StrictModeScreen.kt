@@ -78,6 +78,7 @@ fun StrictModeScreen(
     appsProvider: InstalledAppsProvider,
     onActivateStrictMode: (Long, Boolean, Boolean, Boolean) -> Unit,
     onActivateEmergencyPass: (String, String, Int) -> Unit = { _, _, _ -> },
+    onUpdateEmergencyPassEligiblePackages: (Set<String>) -> Unit = {},
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -274,7 +275,8 @@ fun StrictModeScreen(
                 EmergencyPassCard(
                     uiState = uiState,
                     appsProvider = appsProvider,
-                    onActivateEmergencyPass = onActivateEmergencyPass
+                    onActivateEmergencyPass = onActivateEmergencyPass,
+                    onUpdateEligiblePackages = onUpdateEmergencyPassEligiblePackages
                 )
             }
 

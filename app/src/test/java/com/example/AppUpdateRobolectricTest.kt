@@ -59,6 +59,8 @@ class AppUpdateRobolectricTest {
 
     @Test
     fun validator_enforcesHttpsOnlyAndParsesMetadataSafely() {
+        assertEquals(BuildConfig.DEFAULT_UPDATE_METADATA_URL, prefs.metadataUrl)
+        assertTrue(AppUpdateValidator.isValidHttpsUrl(prefs.metadataUrl))
         assertTrue(AppUpdateValidator.isValidHttpsUrl("https://example.com/focusblock/latest.json"))
         assertFalse(AppUpdateValidator.isValidHttpsUrl("http://example.com/focusblock/latest.json"))
         assertFalse(AppUpdateValidator.isValidHttpsUrl("file:///sdcard/app.apk"))

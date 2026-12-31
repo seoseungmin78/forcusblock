@@ -74,6 +74,7 @@ import com.example.service.FocusQuickTileService
 import com.example.ui.components.AppThemeSheet
 import com.example.ui.components.InstallPermissionRequiredDialog
 import com.example.ui.components.PermissionSetupDialog
+import com.example.ui.components.UpdateAvailableDialog
 import com.example.ui.screens.AlarmEditorScreen
 import com.example.ui.screens.EarphoneAlarmsScreen
 import com.example.ui.screens.FocusHomeScreen
@@ -161,6 +162,7 @@ private fun FocusBlockAppShell(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refreshSystemStatusAndUsage()
+                viewModel.refreshInstalledAppsInBackground()
                 viewModel.onAppForegroundedForUpdateCheck()
             }
         }
@@ -430,6 +432,16 @@ private fun FocusBlockAppShell(
         )
     }
 
+    val launchUpdate = appUpdateState.availableUpdate
+    if (appUpdateState.showUpdateAvailableDialog && launchUpdate != null && !appUpdateState.showInstallPermissionDialog) {
+        UpdateAvailableDialog(
+            currentVersionName = appUpdateState.currentVersionName,
+            metadata = launchUpdate,
+            onDownloadNow = viewModel::startAppUpdateDownload,
+            onDismiss = viewModel::dismissUpdateAvailableDialog
+        )
+    }
+
     if (showThemeSheet) {
         AppThemeSheet(
             preferences = uiState.appPreferences,
@@ -547,6 +559,7 @@ private fun FocusBlockAppShell(
                                 onSaveFolder = viewModel::saveHomeFolder,
                                 onDeleteFolder = viewModel::deleteHomeFolder,
                                 onAutoOrganizeFolders = viewModel::autoOrganizeHomeFolders,
+                                onToggleAutoCategorizeNewApps = viewModel::updateAutoCategorizeNewApps,
                                 onActivateEmergencyPass = viewModel::activateEmergencyPass
                             )
                         }
@@ -586,6 +599,7 @@ private fun FocusBlockAppShell(
                                 onStartPomodoro = viewModel::startPomodoro,
                                 onStopPomodoro = viewModel::stopPomodoro,
                                 onActivateEmergencyPass = viewModel::activateEmergencyPass,
+                                onUpdateEmergencyPassEligiblePackages = viewModel::updateEmergencyPassEligiblePackages,
                                 onRequestAddQuickTile = {
                                     FocusQuickTileService.requestAddTileToShade(context) { msg ->
                                         viewModel.showSnackbarMessage(msg)
@@ -687,6 +701,7 @@ private fun FocusBlockAppShell(
                                 appsProvider = viewModel.appsProvider,
                                 onActivateStrictMode = viewModel::activateStrictMode,
                                 onActivateEmergencyPass = viewModel::activateEmergencyPass,
+                                onUpdateEmergencyPassEligiblePackages = viewModel::updateEmergencyPassEligiblePackages,
                                 onBack = { navController.popBackStack() }
                             )
                         }

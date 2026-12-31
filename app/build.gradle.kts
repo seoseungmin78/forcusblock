@@ -16,8 +16,18 @@ android {
     applicationId = "com.aistudio.focusblock.kxzqmv"
     minSdk = 24
     targetSdk = 36
-    versionCode = 20
-    versionName = "2.3.1"
+    versionCode = 24
+    versionName = "2.3.5"
+
+    val defaultUpdateMetadataUrl = (project.findProperty("updateMetadataUrl") as String?)
+      ?.trim()
+      ?.takeIf { it.isNotEmpty() }
+      ?: "https://github.com/seoseungmin78/forcusblock/releases/latest/download/latest.json"
+    buildConfigField(
+      "String",
+      "DEFAULT_UPDATE_METADATA_URL",
+      "\"${defaultUpdateMetadataUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+    )
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

@@ -25,9 +25,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
@@ -51,6 +53,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -101,6 +104,10 @@ private val FOLDER_COLOR_SWATCHES = listOf(
     "#D97706" to Color(0xFFD97706),
     "#E11D48" to Color(0xFFE11D48),
     "#7C3AED" to Color(0xFF7C3AED),
+    "#16A34A" to Color(0xFF16A34A),
+    "#0284C7" to Color(0xFF0284C7),
+    "#EC4899" to Color(0xFFEC4899),
+    "#F97316" to Color(0xFFF97316),
     "#475569" to Color(0xFF475569)
 )
 
@@ -148,7 +155,8 @@ fun FocusHomeScreen(
     onOpenQuickBlockTab: () -> Unit,
     onSaveFolder: (HomeFolderEntity) -> Unit,
     onDeleteFolder: (HomeFolderEntity) -> Unit,
-    onAutoOrganizeFolders: () -> Unit = {},
+    onAutoOrganizeFolders: (Boolean) -> Unit = {},
+    onToggleAutoCategorizeNewApps: (Boolean) -> Unit = {},
     onActivateEmergencyPass: (String, String, Int) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
@@ -213,10 +221,18 @@ fun FocusHomeScreen(
     }
     val blockedAppsCount = blockedApps.size
 
-    val suggestedFolders = remember(uiState.installedApps, uiState.homeFolders) {
+    val incrementalSuggestedFolders = remember(uiState.installedApps, uiState.homeFolders) {
         SmartAppCategorizer.suggestFolders(
             apps = uiState.installedApps,
-            existingFolders = uiState.homeFolders
+            existingFolders = uiState.homeFolders,
+            includeAllApps = false
+        )
+    }
+    val fullSuggestedFolders = remember(uiState.installedApps) {
+        SmartAppCategorizer.suggestFolders(
+            apps = uiState.installedApps,
+            existingFolders = emptyList(),
+            includeAllApps = true
         )
     }
 
@@ -426,7 +442,7 @@ fun FocusHomeScreen(
                 }
             }
 
-            if (uiState.homeFolders.isEmpty() && suggestedFolders.isNotEmpty() && searchQuery.isBlank()) {
+            if (uiState.homeFolders.isEmpty() && fullSuggestedFolders.isNotEmpty() && searchQuery.isBlank()) {
                 Surface(
                     color = themeStyle.chipSurface,
                     shape = RoundedCornerShape(16.dp),
@@ -450,7 +466,7 @@ fun FocusHomeScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "스마트 자동 정리 · 추천 폴더 ${suggestedFolders.size}개로 한 번에 묶기",
+                            text = "전체 자동 정리 · ${fullSuggestedFolders.size}개 분야별 폴더로 한 번에 묶기",
                             style = MaterialTheme.typography.labelMedium,
                             color = themeStyle.primaryText,
                             fontWeight = FontWeight.SemiBold,
@@ -685,8 +701,16 @@ fun FocusHomeScreen(
         )
     }
 
-    // Smart Auto-Folder Preview Dialog
+    // Smart Auto-Folder Preview Dialog (100% coverage: Play Store + System Apps)
     if (showAutoFolderPreview) {
+        var replaceExistingFolders by remember(uiState.homeFolders.isEmpty()) {
+            mutableStateOf(true)
+        }
+        val effectiveReplace = uiState.homeFolders.isEmpty() || replaceExistingFolders
+        val previewFolders = if (effectiveReplace) fullSuggestedFolders else incrementalSuggestedFolders
+        val totalPreviewApps = previewFolders.sumOf { it.apps.size }
+        val unassignedCount = incrementalSuggestedFolders.sumOf { it.apps.size }
+
         AlertDialog(
             onDismissRequest = { showAutoFolderPreview = false },
             icon = {
@@ -696,50 +720,197 @@ fun FocusHomeScreen(
                     tint = MaterialTheme.colorScheme.primary
                 )
             },
-            title = { Text("홈 폴더 자동 분류 추천") },
+            title = { Text("전체 앱 분야별 자동 분류") },
             text = {
-                if (suggestedFolders.isEmpty()) {
-                    Text(
-                        text = "현재 설치된 앱이 이미 폴더에 정리되어 있거나 새로 자동 분류할 앱이 없습니다.",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = "금융·업무·메신저·교통·유틸 카테고리로 아래 폴더를 자동 구성합니다.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        suggestedFolders.forEach { folder ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(10.dp)
-                                        .clip(CircleShape)
-                                        .background(parseFolderTint(folder.colorHex, MaterialTheme.colorScheme.primary))
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "새 앱 자동 분류",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
                                 )
-                                Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (uiState.appPreferences.autoCategorizeNewApps) {
+                                        "켜짐 · 새로 설치한 앱을 분야별 폴더에 자동 배치합니다"
+                                    } else {
+                                        "꺼짐 · 새로 설치한 앱은 홈에 그대로 표시됩니다"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = uiState.appPreferences.autoCategorizeNewApps,
+                                onCheckedChange = onToggleAutoCategorizeNewApps,
+                                modifier = Modifier.testTag("focus_home_auto_categorize_new_switch")
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "플레이스토어 카테고리 정보와 한국·글로벌 앱 규칙, 기본 시스템 앱 구분을 조합해 모든 앱을 분야별 폴더로 자동 분류합니다.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    if (uiState.homeFolders.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                color = if (replaceExistingFolders) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { replaceExistingFolders = true }
+                                    .testTag("focus_home_auto_mode_replace")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
                                     Text(
-                                        text = "${folder.name} (${folder.apps.size}개)",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold
+                                        text = "전체 새로 분류",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (replaceExistingFolders) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
                                     )
                                     Text(
-                                        text = folder.apps.take(4).joinToString(", ") { it.appName } +
-                                            if (folder.apps.size > 4) " 외 ${folder.apps.size - 4}개" else "",
+                                        text = "${uiState.installedApps.size}개 전체",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        color = if (replaceExistingFolders) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                                        }
                                     )
+                                }
+                            }
+                            Surface(
+                                color = if (!replaceExistingFolders) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { replaceExistingFolders = false }
+                                    .testTag("focus_home_auto_mode_append")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = "미분류만 추가",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (!replaceExistingFolders) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                                    Text(
+                                        text = "${unassignedCount}개 추가",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (!replaceExistingFolders) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (previewFolders.isEmpty()) {
+                        Text(
+                            text = "현재 미분류된 앱이 없습니다. '전체 새로 분류'를 선택하면 기존 폴더를 포함해 전체 앱을 다시 분류할 수 있습니다.",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    } else {
+                        Text(
+                            text = if (effectiveReplace && uiState.homeFolders.isNotEmpty()) {
+                                "기존 폴더를 새로 구성해 총 ${totalPreviewApps}개 앱을 ${previewFolders.size}개 폴더로 정리합니다."
+                            } else {
+                                "총 ${totalPreviewApps}개 앱을 ${previewFolders.size}개 분야별 폴더로 정리합니다."
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 300.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            previewFolders.forEach { folder ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                parseFolderTint(
+                                                    folder.colorHex,
+                                                    MaterialTheme.colorScheme.primary
+                                                )
+                                            )
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${folder.name} (${folder.apps.size}개)",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = folder.apps.take(4).joinToString(", ") { it.appName } +
+                                                if (folder.apps.size > 4) " 외 ${folder.apps.size - 4}개" else "",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -747,15 +918,15 @@ fun FocusHomeScreen(
                 }
             },
             confirmButton = {
-                if (suggestedFolders.isNotEmpty()) {
+                if (previewFolders.isNotEmpty()) {
                     Button(
                         onClick = {
                             showAutoFolderPreview = false
-                            onAutoOrganizeFolders()
+                            onAutoOrganizeFolders(effectiveReplace)
                         },
                         modifier = Modifier.testTag("focus_home_auto_folder_confirm")
                     ) {
-                        Text("자동 정리 적용")
+                        Text(if (effectiveReplace) "전체 자동 분류 적용" else "미분류 앱 추가")
                     }
                 } else {
                     TextButton(onClick = { showAutoFolderPreview = false }) {
@@ -764,7 +935,7 @@ fun FocusHomeScreen(
                 }
             },
             dismissButton = {
-                if (suggestedFolders.isNotEmpty()) {
+                if (previewFolders.isNotEmpty()) {
                     TextButton(onClick = { showAutoFolderPreview = false }) {
                         Text("취소")
                     }

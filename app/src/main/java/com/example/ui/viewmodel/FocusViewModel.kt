@@ -512,8 +512,77 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     fun loadInstalledApps() {
         viewModelScope.launch {
             isLoadingApps.value = true
-            installedApps.value = appsProvider.loadLaunchableApps()
+            val fresh = appsProvider.loadLaunchableApps()
+            installedApps.value = fresh
             isLoadingApps.value = false
+            autoCategorizeNewlyInstalledAppsIfEnabled(fresh)
+        }
+    }
+
+    fun refreshInstalledAppsInBackground() {
+        viewModelScope.launch {
+            val fresh = appsProvider.loadLaunchableApps()
+            installedApps.value = fresh
+            isLoadingApps.value = false
+            autoCategorizeNewlyInstalledAppsIfEnabled(fresh)
+        }
+    }
+
+    private suspend fun autoCategorizeNewlyInstalledAppsIfEnabled(freshApps: List<InstalledAppInfo>) {
+        if (freshApps.isEmpty()) return
+        val prefs = repository.getAppPreferencesSnapshot()
+        if (!prefs.autoCategorizeNewApps) return
+
+        val currentPkgs = freshApps.map { it.packageName }.toSet()
+        val knownPkgs = prefs.knownCategorizedPackages
+        if (knownPkgs.isEmpty()) {
+            repository.saveAppPreferences(
+                prefs.copy(knownCategorizedPackagesCsv = currentPkgs.sorted().joinToString(","))
+            )
+            return
+        }
+
+        val existingFolders = repository.getAllHomeFolders()
+        val alreadyFolderized = existingFolders.flatMap { it.packageList }.toSet()
+        val newlyInstalledApps = freshApps.filter {
+            it.packageName !in knownPkgs && it.packageName !in alreadyFolderized
+        }
+
+        if (newlyInstalledApps.isNotEmpty()) {
+            val suggestions = SmartAppCategorizer.suggestFolders(
+                apps = newlyInstalledApps,
+                existingFolders = existingFolders,
+                includeAllApps = false
+            )
+            val existingByName = existingFolders.associateBy { it.name }.toMutableMap()
+            var nextSort = (existingFolders.maxOfOrNull { it.sortOrder } ?: -1) + 1
+            for (suggestion in suggestions) {
+                val newPkgs = suggestion.apps.map { it.packageName }
+                val existing = existingByName[suggestion.name]
+                if (existing != null) {
+                    val merged = (existing.packageList + newPkgs).distinct()
+                    val updated = existing.copy(packageNamesCsv = merged.joinToString(","))
+                    repository.upsertHomeFolder(updated)
+                    existingByName[suggestion.name] = updated
+                } else {
+                    val created = HomeFolderEntity(
+                        name = suggestion.name,
+                        packageNamesCsv = newPkgs.joinToString(","),
+                        colorHex = suggestion.colorHex,
+                        sortOrder = nextSort++
+                    )
+                    repository.upsertHomeFolder(created)
+                    existingByName[suggestion.name] = created
+                }
+            }
+            snackbarMessage.value =
+                "새로 설치된 앱 ${newlyInstalledApps.size}개를 분야별 폴더에 자동 분류했습니다."
+        }
+
+        if (currentPkgs != knownPkgs) {
+            repository.saveAppPreferences(
+                prefs.copy(knownCategorizedPackagesCsv = currentPkgs.sorted().joinToString(","))
+            )
         }
     }
 
@@ -1036,41 +1105,89 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun autoOrganizeHomeFolders() {
+    fun updateAutoCategorizeNewApps(enabled: Boolean) {
+        viewModelScope.launch {
+            val current = repository.getAppPreferencesSnapshot()
+            val installedCsv = installedApps.value.map { it.packageName }.sorted().joinToString(",")
+            repository.saveAppPreferences(
+                current.copy(
+                    autoCategorizeNewApps = enabled,
+                    knownCategorizedPackagesCsv = if (enabled && installedCsv.isNotEmpty()) {
+                        installedCsv
+                    } else {
+                        current.knownCategorizedPackagesCsv
+                    }
+                )
+            )
+            snackbarMessage.value = if (enabled) {
+                "새 앱 자동 분류를 켰습니다. 앞으로 새 앱을 설치하면 알맞은 폴더에 자동 배치됩니다."
+            } else {
+                "새 앱 자동 분류를 껐습니다."
+            }
+        }
+    }
+
+    fun autoOrganizeHomeFolders(replaceExisting: Boolean = false) {
         val state = uiState.value
         val suggestions = SmartAppCategorizer.suggestFolders(
             apps = state.installedApps,
-            existingFolders = state.homeFolders
+            existingFolders = state.homeFolders,
+            includeAllApps = replaceExisting
         )
         if (suggestions.isEmpty()) {
-            snackbarMessage.value = "새로 자동 분류할 미분류 앱이 없습니다."
+            snackbarMessage.value = "자동 분류할 앱이 없습니다."
             return
         }
         viewModelScope.launch {
-            val existingByName = repository.getAllHomeFolders().associateBy { it.name }
-            var nextSort = (existingByName.values.maxOfOrNull { it.sortOrder } ?: -1) + 1
-            var createdOrMerged = 0
-            for (suggestion in suggestions) {
-                val newPkgs = suggestion.apps.map { it.packageName }
-                val existing = existingByName[suggestion.name]
-                if (existing != null) {
-                    val merged = (existing.packageList + newPkgs).distinct()
-                    repository.upsertHomeFolder(
-                        existing.copy(packageNamesCsv = merged.joinToString(","))
-                    )
-                } else {
+            val totalAppsSorted = suggestions.sumOf { it.apps.size }
+            if (replaceExisting) {
+                repository.clearAllHomeFolders()
+                suggestions.forEachIndexed { index, suggestion ->
                     repository.upsertHomeFolder(
                         HomeFolderEntity(
                             name = suggestion.name,
-                            packageNamesCsv = newPkgs.joinToString(","),
+                            packageNamesCsv = suggestion.apps.joinToString(",") { it.packageName },
                             colorHex = suggestion.colorHex,
-                            sortOrder = nextSort++
+                            sortOrder = index
                         )
                     )
                 }
-                createdOrMerged++
+                snackbarMessage.value =
+                    "전체 앱 ${totalAppsSorted}개를 ${suggestions.size}개 분야별 폴더로 자동 분류했습니다."
+            } else {
+                val existingByName = repository.getAllHomeFolders().associateBy { it.name }
+                var nextSort = (existingByName.values.maxOfOrNull { it.sortOrder } ?: -1) + 1
+                var createdOrMerged = 0
+                for (suggestion in suggestions) {
+                    val newPkgs = suggestion.apps.map { it.packageName }
+                    val existing = existingByName[suggestion.name]
+                    if (existing != null) {
+                        val merged = (existing.packageList + newPkgs).distinct()
+                        repository.upsertHomeFolder(
+                            existing.copy(packageNamesCsv = merged.joinToString(","))
+                        )
+                    } else {
+                        repository.upsertHomeFolder(
+                            HomeFolderEntity(
+                                name = suggestion.name,
+                                packageNamesCsv = newPkgs.joinToString(","),
+                                colorHex = suggestion.colorHex,
+                                sortOrder = nextSort++
+                            )
+                        )
+                    }
+                    createdOrMerged++
+                }
+                snackbarMessage.value =
+                    "미분류 앱 ${totalAppsSorted}개를 ${createdOrMerged}개 폴더에 자동 정리했습니다."
             }
-            snackbarMessage.value = "스마트 폴더 ${createdOrMerged}개로 자동 정리했습니다."
+            val currentPrefs = repository.getAppPreferencesSnapshot()
+            val allInstalledCsv = state.installedApps.map { it.packageName }.sorted().joinToString(",")
+            if (allInstalledCsv.isNotEmpty()) {
+                repository.saveAppPreferences(
+                    currentPrefs.copy(knownCategorizedPackagesCsv = allInstalledCsv)
+                )
+            }
         }
     }
 
@@ -1145,11 +1262,34 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // ---- Emergency Temporary Unlock Pass (with Cooldown) ----
+    // ---- Emergency Temporary Unlock Pass (with Cooldown & Pre-Registered Eligible List) ----
+
+    fun updateEmergencyPassEligiblePackages(packages: Set<String>) {
+        if (uiState.value.isStrictModeLocked) {
+            snackbarMessage.value = "엄격 모드가 작동 중일 때는 해제권 허용 앱 목록을 수정할 수 없습니다."
+            return
+        }
+        val cleanCsv = packages.map { it.trim() }.filter { it.isNotEmpty() }.sorted().joinToString(",")
+        viewModelScope.launch {
+            val current = repository.getEmergencyPassStateSnapshot()
+            repository.saveEmergencyPassState(
+                current.copy(id = 1, eligiblePackagesCsv = cleanCsv)
+            )
+            snackbarMessage.value = if (packages.isEmpty()) {
+                "해제권 허용 앱 목록을 비웠습니다."
+            } else {
+                "해제권 허용 앱 ${packages.size}개를 저장했습니다."
+            }
+        }
+    }
 
     fun activateEmergencyPass(packageName: String, appName: String, durationMinutes: Int) {
         val now = System.currentTimeMillis()
         val current = uiState.value.emergencyPass
+        if (!current.isEligibleForPass(packageName)) {
+            snackbarMessage.value = "미리 해제권 허용 목록에 등록한 앱만 긴급 해제할 수 있습니다."
+            return
+        }
         if (current.isInCooldown(now)) {
             val left = FocusRuleEvaluator.formatKoreanDuration(current.remainingCooldownMillis(now))
             snackbarMessage.value = "긴급 해제권 쿨다운 중입니다. (${left} 후 재사용 가능)"
@@ -1160,8 +1300,13 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         val passEnd = now + cleanMin * 60_000L
         val cooldownEnd = passEnd + cooldownMin * 60_000L
         viewModelScope.launch {
+            val latest = repository.getEmergencyPassStateSnapshot()
+            if (!latest.isEligibleForPass(packageName)) {
+                snackbarMessage.value = "미리 해제권 허용 목록에 등록한 앱만 긴급 해제할 수 있습니다."
+                return@launch
+            }
             repository.saveEmergencyPassState(
-                EmergencyPassEntity(
+                latest.copy(
                     id = 1,
                     activePackageName = packageName,
                     activeAppName = appName,
@@ -1353,7 +1498,10 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         snackbarMessage.value = message
     }
 
-    // ─── App Update (HTTPS latest.json -> Notification -> DownloadManager -> FileProvider Install) ───
+    // ─── App Update (HTTPS latest.json -> Launch Auto-Check -> Notification/Dialog -> DownloadManager -> Install) ───
+
+    private var hasAutoCheckedUpdateOnLaunch: Boolean = false
+    private var dismissedUpdateDialogVersionCode: Int = 0
 
     fun onAppForegroundedForUpdateCheck() {
         val canInstall = AppUpdateManager.canInstallPackages(app)
@@ -1378,22 +1526,37 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
 
         val configuredUrl = updatePrefs.metadataUrl
         if (configuredUrl.isBlank()) return
-        val elapsed = System.currentTimeMillis() - updatePrefs.lastCheckedAtMillis
-        if (elapsed < AppUpdateManager.AUTO_CHECK_COOLDOWN_MS) return
 
-        triggerUpdateCheck(forceNotify = false, showUpToDateToast = false)
+        val isColdLaunchCheck = !hasAutoCheckedUpdateOnLaunch
+        val elapsed = System.currentTimeMillis() - updatePrefs.lastCheckedAtMillis
+        if (!isColdLaunchCheck && elapsed < AppUpdateManager.AUTO_CHECK_COOLDOWN_MS) return
+
+        hasAutoCheckedUpdateOnLaunch = true
+        triggerUpdateCheck(
+            forceNotify = false,
+            showUpToDateToast = false,
+            showDialogIfAvailable = true
+        )
+    }
+
+    fun dismissUpdateAvailableDialog() {
+        val ver = _appUpdateState.value.availableUpdate?.versionCode ?: 0
+        if (ver > 0) {
+            dismissedUpdateDialogVersionCode = ver
+        }
+        _appUpdateState.value = _appUpdateState.value.copy(showUpdateAvailableDialog = false)
     }
 
     fun saveUpdateMetadataUrl(rawUrl: String) {
         val trimmed = rawUrl.trim()
         if (trimmed.isEmpty()) {
-            updatePrefs.metadataUrl = ""
+            val defaultUrl = updatePrefs.resetMetadataUrlToDefault()
             _appUpdateState.value = _appUpdateState.value.copy(
-                metadataUrl = "",
+                metadataUrl = defaultUrl,
                 availableUpdate = null,
-                statusMessage = "업데이트 확인 URL이 비워졌습니다."
+                statusMessage = "기본 업데이트 메타데이터 URL이 자동 적용되었습니다."
             )
-            snackbarMessage.value = "업데이트 확인 URL을 초기화했습니다."
+            snackbarMessage.value = "기본 업데이트 URL로 복원했습니다."
             return
         }
         if (!AppUpdateValidator.isValidHttpsUrl(trimmed)) {
@@ -1418,10 +1581,19 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
             snackbarMessage.value = msg
             return
         }
-        triggerUpdateCheck(forceNotify = true, showUpToDateToast = true)
+        dismissedUpdateDialogVersionCode = 0
+        triggerUpdateCheck(
+            forceNotify = true,
+            showUpToDateToast = true,
+            showDialogIfAvailable = true
+        )
     }
 
-    private fun triggerUpdateCheck(forceNotify: Boolean, showUpToDateToast: Boolean) {
+    private fun triggerUpdateCheck(
+        forceNotify: Boolean,
+        showUpToDateToast: Boolean,
+        showDialogIfAvailable: Boolean
+    ) {
         if (updateCheckJob?.isActive == true) return
         updateCheckJob = viewModelScope.launch {
             _appUpdateState.value = _appUpdateState.value.copy(
@@ -1436,9 +1608,13 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
             when (result) {
                 is AppUpdateCheckResult.UpdateAvailable -> {
                     val msg = "새 버전 v${result.metadata.versionName} (빌드 ${result.metadata.versionCode})이 있습니다."
+                    val shouldOpenDialog = showDialogIfAvailable &&
+                        result.metadata.versionCode != dismissedUpdateDialogVersionCode &&
+                        !_appUpdateState.value.isDownloading
                     _appUpdateState.value = _appUpdateState.value.copy(
                         isChecking = false,
                         availableUpdate = result.metadata,
+                        showUpdateAvailableDialog = shouldOpenDialog,
                         statusMessage = msg
                     )
                     if (showUpToDateToast) snackbarMessage.value = msg
@@ -1449,6 +1625,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
                         isChecking = false,
                         availableUpdate = null,
                         pendingVerifiedApkPath = null,
+                        showUpdateAvailableDialog = false,
                         statusMessage = msg
                     )
                     if (showUpToDateToast) snackbarMessage.value = msg
@@ -1469,11 +1646,13 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startAppUpdateDownload() {
         val metadata = _appUpdateState.value.availableUpdate ?: return
+        _appUpdateState.value = _appUpdateState.value.copy(showUpdateAvailableDialog = false)
         when (val res = AppUpdateManager.startApkDownload(app, metadata)) {
             is AppUpdateDownloadResult.Started -> {
                 val msg = "v${metadata.versionName} APK 다운로드를 시작했습니다."
                 _appUpdateState.value = _appUpdateState.value.copy(
                     isDownloading = true,
+                    showUpdateAvailableDialog = false,
                     statusMessage = msg
                 )
                 snackbarMessage.value = msg

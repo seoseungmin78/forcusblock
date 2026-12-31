@@ -71,7 +71,8 @@ enum class AppPickerMode {
     BLOCKLIST,
     ALLOWLIST,
     GLOBAL_EXCEPTIONS,
-    FOLDER_APPS
+    FOLDER_APPS,
+    EMERGENCY_PASS_APPS
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -113,12 +114,14 @@ fun AppPickerSheet(
         AppPickerMode.ALLOWLIST -> R.string.app_picker_allowlist_title
         AppPickerMode.GLOBAL_EXCEPTIONS -> R.string.app_picker_global_title
         AppPickerMode.FOLDER_APPS -> R.string.app_picker_folder_title
+        AppPickerMode.EMERGENCY_PASS_APPS -> R.string.app_picker_emergency_title
     }
     val subtitleRes = when (mode) {
         AppPickerMode.BLOCKLIST -> R.string.app_picker_blocklist_subtitle
         AppPickerMode.ALLOWLIST -> R.string.app_picker_allowlist_subtitle
         AppPickerMode.GLOBAL_EXCEPTIONS -> R.string.app_picker_global_subtitle
         AppPickerMode.FOLDER_APPS -> R.string.app_picker_folder_subtitle
+        AppPickerMode.EMERGENCY_PASS_APPS -> R.string.app_picker_emergency_subtitle
     }
 
     // Notice `selected` is deliberately NOT a sort key here — toggling keeps exact row positions!
