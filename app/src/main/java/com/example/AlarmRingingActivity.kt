@@ -59,14 +59,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.local.AppPreferencesEntity
 import com.example.service.ActiveRingingAlarmState
 import com.example.service.EarphoneAlarmDecisionEngine
 import com.example.service.EarphoneAlarmRingingService
-import com.example.ui.theme.CobaltLight
 import com.example.ui.theme.FocusBlockTheme
 import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.LocalFocusChromePalette
 import com.example.ui.theme.MintAccent
-import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.StrictAmberLight
 
 /**
@@ -88,9 +88,16 @@ class AlarmRingingActivity : ComponentActivity() {
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         enableEdgeToEdge()
+        val app = applicationContext as FocusBlockApp
 
         setContent {
-            FocusBlockTheme(darkTheme = true) {
+            val prefs by app.repository.appPreferences.collectAsStateWithLifecycle(
+                initialValue = AppPreferencesEntity()
+            )
+            FocusBlockTheme(
+                darkTheme = true,
+                colorTheme = prefs.parsedColorTheme
+            ) {
                 val activeState by EarphoneAlarmRingingService.activeAlarmStateFlow.collectAsStateWithLifecycle()
 
                 // Auto-close if dismissed from notification bar
@@ -164,6 +171,7 @@ private fun AlarmRingingScreen(
     )
 
     val accent = if (state.isSoundPlaying) MintAccent else StrictAmberLight
+    val chrome = LocalFocusChromePalette.current
 
     Box(
         modifier = Modifier
@@ -171,9 +179,9 @@ private fun AlarmRingingScreen(
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        Color(0xFF0A1428),
-                        ObsidianBg,
-                        Color(0xFF050810)
+                        chrome.heroGradientStart,
+                        MaterialTheme.colorScheme.background,
+                        chrome.heroGradientEnd
                     )
                 )
             )
@@ -247,7 +255,7 @@ private fun AlarmRingingScreen(
                         EarphoneAlarmDecisionEngine.formatAmPm(state.hour)
                     },
                     style = MaterialTheme.typography.titleLarge,
-                    color = CobaltLight,
+                    color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(

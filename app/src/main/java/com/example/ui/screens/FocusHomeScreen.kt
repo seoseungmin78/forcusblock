@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -61,6 +63,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -71,6 +74,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -83,10 +88,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.data.local.HomeBackgroundMode
 import com.example.data.local.HomeFolderEntity
 import com.example.data.repository.InstalledAppInfo
 import com.example.data.repository.InstalledAppsProvider
 import com.example.service.FocusRuleEvaluator
+import com.example.service.HomeWallpaperStorage
 import com.example.service.SmartAppCategorizer
 import com.example.ui.components.AppIconView
 import com.example.ui.components.AppPickerMode
@@ -95,8 +102,10 @@ import com.example.ui.components.BlockedAppsFolderTileView
 import com.example.ui.components.ExpandedBlockedAppsFolderDialog
 import com.example.ui.theme.FocusHomeThemeStyle
 import com.example.ui.theme.JetBrainsMonoFamily
-import com.example.ui.theme.focusHomeThemeStyle
+import com.example.ui.theme.resolveFocusHomeStyle
 import com.example.ui.viewmodel.FocusUiState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private val FOLDER_COLOR_SWATCHES = listOf(
     "#2558FF" to Color(0xFF2558FF),
@@ -165,8 +174,23 @@ fun FocusHomeScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     val isImeVisible = WindowInsets.isImeVisible
 
-    val homeTheme = uiState.appPreferences.parsedFocusHomeTheme
-    val themeStyle = remember(homeTheme) { focusHomeThemeStyle(homeTheme) }
+    val prefs = uiState.appPreferences
+    val homeTheme = prefs.parsedFocusHomeTheme
+    val bgMode = prefs.parsedHomeBackgroundMode
+    val themeStyle = resolveFocusHomeStyle(prefs)
+    val wallpaperBitmap by produceState<Bitmap?>(
+        initialValue = null,
+        key1 = bgMode,
+        key2 = prefs.homeBackgroundImagePath
+    ) {
+        value = if (bgMode == HomeBackgroundMode.CUSTOM_IMAGE && prefs.homeBackgroundImagePath.isNotBlank()) {
+            withContext(Dispatchers.IO) {
+                HomeWallpaperStorage.loadWallpaperBitmap(prefs.homeBackgroundImagePath)
+            }
+        } else {
+            null
+        }
+    }
 
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var isSearchFocused by remember { mutableStateOf(false) }
@@ -305,6 +329,19 @@ fun FocusHomeScreen(
             .background(Brush.verticalGradient(themeStyle.gradientColors)),
         contentAlignment = Alignment.TopCenter
     ) {
+        if (wallpaperBitmap != null && bgMode == HomeBackgroundMode.CUSTOM_IMAGE) {
+            Image(
+                bitmap = wallpaperBitmap!!.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = prefs.homeBackgroundDimAlpha.coerceIn(0.10f, 0.75f)))
+            )
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -346,8 +383,14 @@ fun FocusHomeScreen(
                                     "집중 중 · ${FocusRuleEvaluator.formatDurationHms(uiState.quickBlockRemainingMillis)}"
                                 blockedAppsCount > 0 ->
                                     "차단 숨김 ${blockedAppsCount}개"
-                                else ->
+                                bgMode == HomeBackgroundMode.CUSTOM_IMAGE && wallpaperBitmap != null ->
+                                    "포커스 홈 · 내 배경사진"
+                                bgMode == HomeBackgroundMode.PRESET_COLOR && prefs.customHomeColorHex.isNotBlank() ->
+                                    "포커스 홈 · 지정 색상"
+                                bgMode == HomeBackgroundMode.PRESET_COLOR ->
                                     "포커스 홈 · ${homeTheme.displayName}"
+                                else ->
+                                    "포커스 홈 · ${prefs.parsedColorTheme.displayName.substringBefore(" ")}"
                             },
                             style = MaterialTheme.typography.labelLarge.copy(
                                 fontFamily = if (uiState.isQuickBlockRunning) JetBrainsMonoFamily else MaterialTheme.typography.labelLarge.fontFamily,

@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.local.AppLaunchRoutineEntity
 import com.example.data.local.AppListMode
 import com.example.data.local.BlockProfileEntity
 import com.example.data.local.BlockTriggerType
@@ -88,6 +89,11 @@ fun SchedulesScreen(
     onDeleteAlarm: (EarphoneAlarmEntity) -> Unit,
     onTestRingAlarm: (EarphoneAlarmEntity) -> Unit,
     onOpenExactAlarmSettings: () -> Unit,
+    onOpenOverlayPermissionSettings: () -> Unit = {},
+    onSaveRoutine: (AppLaunchRoutineEntity) -> Unit = {},
+    onToggleRoutine: (AppLaunchRoutineEntity, Boolean) -> Unit = { _, _ -> },
+    onDeleteRoutine: (AppLaunchRoutineEntity) -> Unit = {},
+    onTestRunRoutine: (AppLaunchRoutineEntity) -> Unit = {},
     onUpdateContextTriggers: (ContextTriggerConfigEntity) -> Unit = {},
     stopwatchState: StopwatchUiState = StopwatchUiState(),
     onStartTimer: (Long, String) -> Unit = { _, _ -> },
@@ -184,7 +190,7 @@ fun SchedulesScreen(
                     text = if (selectedSection == 0) {
                         stringResource(R.string.schedules_title)
                     } else {
-                        "이어폰 알람 · 타이머"
+                        "알람 · 타이머 · 앱 루틴"
                     },
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold
@@ -193,7 +199,7 @@ fun SchedulesScreen(
                     text = if (selectedSection == 0) {
                         stringResource(R.string.schedules_subtitle)
                     } else {
-                        "이어폰 연결과 무음·진동 모드에 따라 안전하게 울리는 알람·타이머·스톱워치"
+                        "이어폰 알람·타이머·스톱워치와 정시 자동 앱 실행 루틴을 한곳에서 관리합니다"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -256,12 +262,18 @@ fun SchedulesScreen(
         if (selectedSection == 1) {
             EarphoneAlarmsScreen(
                 uiState = uiState,
+                appsProvider = appsProvider,
                 onAddAlarm = onAddAlarm,
                 onEditAlarm = onEditAlarm,
                 onToggleAlarm = onToggleAlarm,
                 onDeleteAlarm = onDeleteAlarm,
                 onTestRingAlarm = onTestRingAlarm,
                 onOpenExactAlarmSettings = onOpenExactAlarmSettings,
+                onOpenOverlayPermissionSettings = onOpenOverlayPermissionSettings,
+                onSaveRoutine = onSaveRoutine,
+                onToggleRoutine = onToggleRoutine,
+                onDeleteRoutine = onDeleteRoutine,
+                onTestRunRoutine = onTestRunRoutine,
                 stopwatchState = stopwatchState,
                 onStartTimer = onStartTimer,
                 onPauseTimer = onPauseTimer,

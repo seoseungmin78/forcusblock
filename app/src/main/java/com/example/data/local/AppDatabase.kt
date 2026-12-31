@@ -22,9 +22,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PomodoroStateEntity::class,
         ContextTriggerConfigEntity::class,
         EmergencyPassEntity::class,
-        EarphoneTimerStateEntity::class
+        EarphoneTimerStateEntity::class,
+        AppLaunchRoutineEntity::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -222,6 +223,40 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE app_preferences ADD COLUMN homeBackgroundMode TEXT NOT NULL DEFAULT 'FOLLOW_APP_THEME'"
+                )
+                db.execSQL(
+                    "ALTER TABLE app_preferences ADD COLUMN homeBackgroundImagePath TEXT NOT NULL DEFAULT ''"
+                )
+                db.execSQL(
+                    "ALTER TABLE app_preferences ADD COLUMN homeBackgroundDimAlpha REAL NOT NULL DEFAULT 0.35"
+                )
+                db.execSQL(
+                    "ALTER TABLE app_preferences ADD COLUMN customHomeColorHex TEXT NOT NULL DEFAULT ''"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS app_launch_routines (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        label TEXT NOT NULL DEFAULT '',
+                        targetPackageName TEXT NOT NULL DEFAULT '',
+                        targetAppName TEXT NOT NULL DEFAULT '',
+                        hour INTEGER NOT NULL DEFAULT 8,
+                        minute INTEGER NOT NULL DEFAULT 30,
+                        daysOfWeekCsv TEXT NOT NULL DEFAULT '',
+                        isEnabled INTEGER NOT NULL DEFAULT 1,
+                        wakeScreenWhenLocked INTEGER NOT NULL DEFAULT 1,
+                        lastExecutedAtMillis INTEGER NOT NULL DEFAULT 0,
+                        createdAt INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -236,7 +271,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_4_5,
                         MIGRATION_5_6,
                         MIGRATION_6_7,
-                        MIGRATION_7_8
+                        MIGRATION_7_8,
+                        MIGRATION_8_9
                     )
                     .fallbackToDestructiveMigrationOnDowngrade(true)
                     .build()

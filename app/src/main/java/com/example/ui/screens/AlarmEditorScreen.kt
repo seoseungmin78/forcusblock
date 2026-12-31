@@ -950,13 +950,13 @@ private fun AmPmPill(
     testTag: String
 ) {
     Surface(
-        color = if (selected) CobaltLight.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.07f),
+        color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.07f),
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier
             .minimumInteractiveComponentSize()
             .border(
                 width = 1.dp,
-                color = if (selected) MintAccent else Color.White.copy(alpha = 0.14f),
+                color = if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.14f),
                 shape = RoundedCornerShape(12.dp)
             )
             .clip(RoundedCornerShape(12.dp))

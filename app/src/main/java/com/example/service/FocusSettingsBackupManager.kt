@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.example.data.local.AlarmVibrationPattern
 import com.example.data.local.AppColorTheme
+import com.example.data.local.AppLaunchRoutineEntity
 import com.example.data.local.AppListMode
 import com.example.data.local.AppPreferencesEntity
 import com.example.data.local.AppThemeMode
@@ -15,6 +16,7 @@ import com.example.data.local.EarphoneAlarmEntity
 import com.example.data.local.EarphoneTimerStateEntity
 import com.example.data.local.FocusHomeTheme
 import com.example.data.local.GlobalAllowlistEntity
+import com.example.data.local.HomeBackgroundMode
 import com.example.data.local.HomeFolderEntity
 import com.example.data.local.WebsiteGuardConfigEntity
 import com.example.data.local.WebsiteRuleType
@@ -32,6 +34,7 @@ data class SettingsBackupSummary(
     val websitesCount: Int,
     val alarmsCount: Int,
     val homeFoldersCount: Int = 0,
+    val appLaunchRoutinesCount: Int = 0,
     val hasContextTriggers: Boolean = false,
     val hasCustomPreferences: Boolean = false,
     val hasCustomTimerPrefs: Boolean = false
@@ -42,6 +45,7 @@ data class SettingsBackupSummary(
             websitesCount > 0 ||
             alarmsCount > 0 ||
             homeFoldersCount > 0 ||
+            appLaunchRoutinesCount > 0 ||
             hasContextTriggers ||
             hasCustomPreferences ||
             hasCustomTimerPrefs
@@ -140,13 +144,17 @@ object FocusSettingsBackupManager {
         if (repository.getAllProfiles().isNotEmpty()) return true
         if (repository.getAllBlockedWebsites().isNotEmpty()) return true
         if (repository.getAllEarphoneAlarms().isNotEmpty()) return true
+        if (repository.getAllAppLaunchRoutines().isNotEmpty()) return true
         if (repository.getAllHomeFolders().isNotEmpty()) return true
         val webCfg = repository.getWebsiteGuardConfigSnapshot()
         if (webCfg.isEnabled) return true
         val prefs = repository.getAppPreferencesSnapshot()
         if (prefs.themeMode != AppThemeMode.SYSTEM.name ||
             prefs.colorTheme != AppColorTheme.COBALT.name ||
-            prefs.focusHomeTheme != FocusHomeTheme.MIDNIGHT.name
+            prefs.focusHomeTheme != FocusHomeTheme.MIDNIGHT.name ||
+            prefs.homeBackgroundMode != HomeBackgroundMode.FOLLOW_APP_THEME.name ||
+            prefs.homeBackgroundImagePath.isNotBlank() ||
+            prefs.customHomeColorHex.isNotBlank()
         ) {
             return true
         }
@@ -175,6 +183,7 @@ object FocusSettingsBackupManager {
         val webConfig = repository.getWebsiteGuardConfigSnapshot()
         val websites = repository.getAllBlockedWebsites()
         val alarms = repository.getAllEarphoneAlarms()
+        val routines = repository.getAllAppLaunchRoutines()
         val appPrefs = repository.getAppPreferencesSnapshot()
         val homeFolders = repository.getAllHomeFolders()
         val contextTriggers = repository.getContextTriggerConfigSnapshot()
@@ -287,6 +296,31 @@ object FocusSettingsBackupManager {
                     put("focusHomeTheme", appPrefs.focusHomeTheme)
                     put("showBlockedInHome", appPrefs.showBlockedInHome)
                     put("autoCategorizeNewApps", appPrefs.autoCategorizeNewApps)
+                    put("homeBackgroundMode", appPrefs.homeBackgroundMode)
+                    put("homeBackgroundImagePath", appPrefs.homeBackgroundImagePath)
+                    put("homeBackgroundDimAlpha", appPrefs.homeBackgroundDimAlpha.toDouble())
+                    put("customHomeColorHex", appPrefs.customHomeColorHex)
+                }
+            )
+
+            put(
+                "appLaunchRoutines",
+                JSONArray().apply {
+                    for (r in routines) {
+                        put(
+                            JSONObject().apply {
+                                put("label", r.label)
+                                put("targetPackageName", r.targetPackageName)
+                                put("targetAppName", r.targetAppName)
+                                put("hour", r.hour)
+                                put("minute", r.minute)
+                                put("daysOfWeekCsv", r.daysOfWeekCsv)
+                                put("isEnabled", r.isEnabled)
+                                put("wakeScreenWhenLocked", r.wakeScreenWhenLocked)
+                                put("createdAt", r.createdAt)
+                            }
+                        )
+                    }
                 }
             )
 
@@ -346,10 +380,14 @@ object FocusSettingsBackupManager {
             websitesCount = websites.size,
             alarmsCount = alarms.size,
             homeFoldersCount = homeFolders.size,
+            appLaunchRoutinesCount = routines.size,
             hasContextTriggers = contextTriggers.hasAnyTriggerEnabled,
             hasCustomPreferences = appPrefs.themeMode != AppThemeMode.SYSTEM.name ||
                 appPrefs.colorTheme != AppColorTheme.COBALT.name ||
-                appPrefs.focusHomeTheme != FocusHomeTheme.MIDNIGHT.name,
+                appPrefs.focusHomeTheme != FocusHomeTheme.MIDNIGHT.name ||
+                appPrefs.homeBackgroundMode != HomeBackgroundMode.FOLLOW_APP_THEME.name ||
+                appPrefs.homeBackgroundImagePath.isNotBlank() ||
+                appPrefs.customHomeColorHex.isNotBlank(),
             hasCustomTimerPrefs = isCustomTimerPrefs(earphoneTimer)
         )
         return root.toString(2) to summary
@@ -467,8 +505,40 @@ object FocusSettingsBackupManager {
                     prefsObj.optString("focusHomeTheme", FocusHomeTheme.MIDNIGHT.name)
                 ).name,
                 showBlockedInHome = prefsObj.optBoolean("showBlockedInHome", false),
-                autoCategorizeNewApps = prefsObj.optBoolean("autoCategorizeNewApps", false)
+                autoCategorizeNewApps = prefsObj.optBoolean("autoCategorizeNewApps", false),
+                homeBackgroundMode = HomeBackgroundMode.fromStored(
+                    prefsObj.optString("homeBackgroundMode", HomeBackgroundMode.FOLLOW_APP_THEME.name)
+                ).name,
+                homeBackgroundImagePath = prefsObj.optString("homeBackgroundImagePath", ""),
+                homeBackgroundDimAlpha = prefsObj.optDouble("homeBackgroundDimAlpha", 0.36).toFloat().coerceIn(0.10f, 0.75f),
+                customHomeColorHex = prefsObj.optString("customHomeColorHex", "")
             )
+        } else {
+            null
+        }
+
+        val routinesArray = root.optJSONArray("appLaunchRoutines")
+        val restoredRoutines: List<AppLaunchRoutineEntity>? = if (routinesArray != null) {
+            buildList {
+                for (i in 0 until routinesArray.length()) {
+                    val obj = routinesArray.optJSONObject(i) ?: continue
+                    val pkg = obj.optString("targetPackageName", obj.optString("packageName", "")).trim()
+                    if (pkg.isEmpty()) continue
+                    add(
+                        AppLaunchRoutineEntity(
+                            label = obj.optString("label", ""),
+                            targetPackageName = pkg,
+                            targetAppName = obj.optString("targetAppName", obj.optString("appName", pkg)),
+                            hour = obj.optInt("hour", 8).coerceIn(0, 23),
+                            minute = obj.optInt("minute", 0).coerceIn(0, 59),
+                            daysOfWeekCsv = obj.optString("daysOfWeekCsv", ""),
+                            isEnabled = obj.optBoolean("isEnabled", true),
+                            wakeScreenWhenLocked = obj.optBoolean("wakeScreenWhenLocked", obj.optBoolean("wakeScreenOnLock", true)),
+                            createdAt = obj.optLong("createdAt", System.currentTimeMillis())
+                        )
+                    )
+                }
+            }
         } else {
             null
         }
@@ -546,7 +616,8 @@ object FocusSettingsBackupManager {
             homeFolders = restoredFolders,
             contextTriggerConfig = restoredTriggers,
             earphoneTimerState = restoredTimer,
-            emergencyPassEligiblePackagesCsv = restoredEmergencyEligibleCsv
+            emergencyPassEligiblePackagesCsv = restoredEmergencyEligibleCsv,
+            appLaunchRoutines = restoredRoutines
         )
 
         return SettingsBackupSummary(
@@ -556,11 +627,15 @@ object FocusSettingsBackupManager {
             websitesCount = restoredWebsites.size,
             alarmsCount = restoredAlarms.size,
             homeFoldersCount = restoredFolders?.size ?: 0,
+            appLaunchRoutinesCount = restoredRoutines?.size ?: 0,
             hasContextTriggers = restoredTriggers?.hasAnyTriggerEnabled == true,
             hasCustomPreferences = restoredPrefs != null && (
                 restoredPrefs.themeMode != AppThemeMode.SYSTEM.name ||
                     restoredPrefs.colorTheme != AppColorTheme.COBALT.name ||
-                    restoredPrefs.focusHomeTheme != FocusHomeTheme.MIDNIGHT.name
+                    restoredPrefs.focusHomeTheme != FocusHomeTheme.MIDNIGHT.name ||
+                    restoredPrefs.homeBackgroundMode != HomeBackgroundMode.FOLLOW_APP_THEME.name ||
+                    restoredPrefs.homeBackgroundImagePath.isNotBlank() ||
+                    restoredPrefs.customHomeColorHex.isNotBlank()
                 ),
             hasCustomTimerPrefs = restoredTimer != null && isCustomTimerPrefs(restoredTimer)
         )

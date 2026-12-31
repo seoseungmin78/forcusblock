@@ -144,6 +144,15 @@
             android:turnScreenOn="true"
             android:theme="@style/Theme.MyApplication" />
 
+        <activity
+            android:name=".RoutineLaunchActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:theme="@style/Theme.MyApplication" />
+
         <service
             android:name=".service.EarphoneAlarmRingingService"
             android:exported="false"
@@ -154,6 +163,8 @@
             android:exported="false">
             <intent-filter>
                 <action android:name="com.aistudio.focusblock.ACTION_EARPHONE_ALARM_TRIGGER" />
+                <action android:name="com.aistudio.focusblock.ACTION_EARPHONE_TIMER_TRIGGER" />
+                <action android:name="com.aistudio.focusblock.ACTION_APP_ROUTINE_TRIGGER" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                 <action android:name="android.intent.action.TIME_SET" />

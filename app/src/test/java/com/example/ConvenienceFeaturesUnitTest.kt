@@ -369,4 +369,67 @@ class ConvenienceFeaturesUnitTest {
         assertEquals("01:05.37", com.example.ui.components.formatStopwatchMillis(65_374L))
         assertEquals("12:34.99", com.example.ui.components.formatStopwatchMillis((12 * 60 + 34) * 1000L + 995L))
     }
+
+    @Test
+    fun smartAppCategorizer_classifiesSchoolUniversityAndLmsAppsIntoSchoolFolder() {
+        val schoolApps = listOf(
+            InstalledAppInfo("com.everytime.v2", "에브리타임", isSystemApp = false),
+            InstalledAppInfo("kr.ac.snu.portal", "서울대 마이스누", isSystemApp = false),
+            InstalledAppInfo("kr.ac.yonsei.learnus", "LearnUs", isSystemApp = false),
+            InstalledAppInfo("com.nhncorp.iam.school", "아이엠스쿨", isSystemApp = false),
+            InstalledAppInfo("com.classting.app", "클래스팅", isSystemApp = false),
+            InstalledAppInfo("com.google.android.apps.classroom", "Google Classroom", isSystemApp = false),
+            InstalledAppInfo("com.instructure.candroid", "Canvas Student", isSystemApp = false),
+            InstalledAppInfo("com.custom.campus.helper", "한양대 전자출결", isSystemApp = false)
+        )
+
+        val folders = SmartAppCategorizer.suggestFolders(
+            apps = schoolApps,
+            existingFolders = emptyList(),
+            includeAllApps = true
+        )
+        assertEquals(1, folders.size)
+        assertEquals(SmartAppCategorizer.CATEGORY_SCHOOL, folders.first().name)
+        assertEquals(schoolApps.size, folders.first().apps.size)
+    }
+
+    @Test
+    fun appRoutineScheduler_computesNextTriggerForOneTimeAndRepeatingRoutines() {
+        // Fixed base: Wednesday 2026-04-15 10:00:00
+        val baseCal = Calendar.getInstance().apply {
+            set(2026, Calendar.APRIL, 15, 10, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val baseMs = baseCal.timeInMillis
+
+        // 1) One-time routine later today (14:30) -> fires same day
+        val laterToday = com.example.data.local.AppLaunchRoutineEntity(
+            id = 1,
+            targetPackageName = "com.everytime.v2",
+            targetAppName = "에브리타임",
+            hour = 14,
+            minute = 30,
+            daysOfWeekCsv = ""
+        )
+        val laterTrigger = com.example.service.AppRoutineScheduler.computeNextTriggerMillis(laterToday, baseMs)
+        val laterCal = Calendar.getInstance().apply { timeInMillis = laterTrigger }
+        assertEquals(15, laterCal.get(Calendar.DAY_OF_MONTH))
+        assertEquals(14, laterCal.get(Calendar.HOUR_OF_DAY))
+        assertEquals(30, laterCal.get(Calendar.MINUTE))
+
+        // 2) One-time routine earlier today (08:00) -> rolls over to tomorrow (16th)
+        val earlierToday = laterToday.copy(hour = 8, minute = 0)
+        val tomorrowTrigger = com.example.service.AppRoutineScheduler.computeNextTriggerMillis(earlierToday, baseMs)
+        val tomorrowCal = Calendar.getInstance().apply { timeInMillis = tomorrowTrigger }
+        assertEquals(16, tomorrowCal.get(Calendar.DAY_OF_MONTH))
+        assertEquals(8, tomorrowCal.get(Calendar.HOUR_OF_DAY))
+
+        // 3) Repeating routine on Fridays only (day=5) -> advances from Wed 15th to Fri 17th
+        val fridayOnly = laterToday.copy(hour = 9, minute = 0, daysOfWeekCsv = "5")
+        val fridayTrigger = com.example.service.AppRoutineScheduler.computeNextTriggerMillis(fridayOnly, baseMs)
+        val fridayCal = Calendar.getInstance().apply { timeInMillis = fridayTrigger }
+        assertEquals(17, fridayCal.get(Calendar.DAY_OF_MONTH))
+        assertEquals(Calendar.FRIDAY, fridayCal.get(Calendar.DAY_OF_WEEK))
+        assertEquals(9, fridayCal.get(Calendar.HOUR_OF_DAY))
+    }
 }

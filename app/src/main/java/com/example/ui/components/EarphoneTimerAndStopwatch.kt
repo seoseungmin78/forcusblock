@@ -205,7 +205,7 @@ fun EarphoneTimerSection(
                     CountdownArcGauge(
                         progress = progress,
                         accentStart = if (isRunning) MintAccent else StrictAmberLight,
-                        accentEnd = if (isRunning) CobaltLight else StrictAmberLight,
+                        accentEnd = if (isRunning) MaterialTheme.colorScheme.primary else StrictAmberLight,
                         trackColor = Color.White.copy(alpha = 0.12f),
                         size = 204.dp,
                         strokeWidth = 12.dp
@@ -691,7 +691,7 @@ fun EarphoneStopwatchSection(
                     style = MaterialTheme.typography.labelLarge.copy(
                         fontFamily = if (stopwatch.laps.isNotEmpty()) JetBrainsMonoFamily else MaterialTheme.typography.labelLarge.fontFamily
                     ),
-                    color = CobaltLight
+                    color = MaterialTheme.colorScheme.primary
                 )
 
                 Row(

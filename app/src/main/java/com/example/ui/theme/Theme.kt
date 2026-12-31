@@ -20,8 +20,10 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.example.data.local.AppColorTheme
+import com.example.data.local.AppPreferencesEntity
 import com.example.data.local.AppThemeMode
 import com.example.data.local.FocusHomeTheme
+import com.example.data.local.HomeBackgroundMode
 
 /**
  * Shared chrome & dark-hero visual tokens driven by the active app theme so the
@@ -478,25 +480,15 @@ private fun lightSurfaceForColorTheme(colorTheme: AppColorTheme): SurfacePalette
 
 private fun resolveSurfacePalette(
     darkTheme: Boolean,
-    colorTheme: AppColorTheme,
-    focusHomeTheme: FocusHomeTheme
+    colorTheme: AppColorTheme
 ): SurfacePalette {
-    val homeBase = if (darkTheme) {
-        darkSurfaceForHomeTheme(focusHomeTheme)
-    } else {
-        lightSurfaceForHomeTheme(focusHomeTheme)
-    }
-    val defaultAccent = defaultColorThemeFor(focusHomeTheme)
-    if (colorTheme == defaultAccent) {
-        return homeBase
-    }
-    val accentBase = if (darkTheme) {
+    // Entire app chrome (background, cards, sheets, dialogs, bottom NavigationBar & hero cards)
+    // follows the selected AppColorTheme + Light/Dark mode consistently without home-wallpaper bleed.
+    return if (darkTheme) {
         darkSurfaceForColorTheme(colorTheme)
     } else {
         lightSurfaceForColorTheme(colorTheme)
     }
-    // Strongly harmonize the app canvas, bottom bar, sheets, and cards when the user picks a custom color swatch
-    return homeBase.blendWith(accentBase, 0.72f)
 }
 
 private fun buildDarkColorScheme(
@@ -674,6 +666,146 @@ fun focusHomeThemeStyle(theme: FocusHomeTheme): FocusHomeThemeStyle = when (them
     )
 }
 
+data class HomeCustomColorSwatch(
+    val name: String,
+    val hex: String,
+    val previewColor: Color
+)
+
+val HOME_CUSTOM_COLOR_SWATCHES = listOf(
+    HomeCustomColorSwatch("딥 네이비", "#0D1B3E", Color(0xFF0D1B3E)),
+    HomeCustomColorSwatch("포레스트 그린", "#0A2A20", Color(0xFF0A2A20)),
+    HomeCustomColorSwatch("로즈 와인", "#2E1020", Color(0xFF2E1020)),
+    HomeCustomColorSwatch("딥 퍼플", "#1D1336", Color(0xFF1D1336)),
+    HomeCustomColorSwatch("에스프레소", "#261B12", Color(0xFF261B12)),
+    HomeCustomColorSwatch("퓨어 블랙", "#08080A", Color(0xFF08080A)),
+    HomeCustomColorSwatch("스카이 블루", "#E6F3FF", Color(0xFFE6F3FF)),
+    HomeCustomColorSwatch("소프트 민트", "#E5F7F0", Color(0xFFE5F7F0)),
+    HomeCustomColorSwatch("웜 크림", "#F8F0E3", Color(0xFFF8F0E3)),
+    HomeCustomColorSwatch("블러쉬 핑크", "#FCECF1", Color(0xFFFCECF1)),
+    HomeCustomColorSwatch("라벤더", "#F1ECFC", Color(0xFFF1ECFC)),
+    HomeCustomColorSwatch("클린 화이트", "#F7F9FC", Color(0xFFF7F9FC))
+)
+
+fun focusHomeThemeStyleForAppTheme(
+    darkTheme: Boolean,
+    colorTheme: AppColorTheme
+): FocusHomeThemeStyle {
+    val surfaces = resolveSurfacePalette(darkTheme, colorTheme)
+    val accent = accentPaletteFor(colorTheme)
+    val primaryAccent = if (darkTheme) accent.darkPrimary else accent.lightPrimary
+    return if (darkTheme) {
+        FocusHomeThemeStyle(
+            gradientColors = listOf(
+                surfaces.heroGradientStart,
+                surfaces.background,
+                surfaces.surfaceContainerLowest
+            ),
+            isDark = true,
+            primaryText = surfaces.onBackground,
+            secondaryText = surfaces.onSurfaceVariant,
+            cardSurface = surfaces.surface.copy(alpha = 0.88f),
+            cardBorder = primaryAccent.copy(alpha = 0.28f),
+            folderSurface = primaryAccent.copy(alpha = 0.14f),
+            folderBorder = primaryAccent.copy(alpha = 0.34f),
+            accent = primaryAccent,
+            chipSurface = surfaces.surfaceContainerHigh.copy(alpha = 0.78f),
+            searchBarSurface = surfaces.surfaceContainerHigh.copy(alpha = 0.82f)
+        )
+    } else {
+        FocusHomeThemeStyle(
+            gradientColors = listOf(
+                surfaces.surface,
+                surfaces.background,
+                surfaces.surfaceContainer
+            ),
+            isDark = false,
+            primaryText = surfaces.onBackground,
+            secondaryText = surfaces.onSurfaceVariant,
+            cardSurface = surfaces.surface.copy(alpha = 0.94f),
+            cardBorder = surfaces.outline,
+            folderSurface = surfaces.surface.copy(alpha = 0.90f),
+            folderBorder = surfaces.outline,
+            accent = primaryAccent,
+            chipSurface = surfaces.surfaceContainerHigh.copy(alpha = 0.75f),
+            searchBarSurface = surfaces.surface.copy(alpha = 0.96f)
+        )
+    }
+}
+
+fun focusHomeThemeStyleForCustomColor(hex: String, accentFallback: Color): FocusHomeThemeStyle {
+    val base = runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrDefault(ObsidianBg)
+    val luminance = (0.299f * base.red + 0.587f * base.green + 0.114f * base.blue)
+    val isDark = luminance < 0.52f
+    val top = if (isDark) lerp(base, Color.White, 0.08f) else lerp(base, Color.White, 0.35f)
+    val bottom = if (isDark) lerp(base, Color.Black, 0.22f) else lerp(base, Color.Black, 0.06f)
+    return if (isDark) {
+        FocusHomeThemeStyle(
+            gradientColors = listOf(top, base, bottom),
+            isDark = true,
+            primaryText = Color(0xFFF8FAFC),
+            secondaryText = Color(0xFFCBD5E1),
+            cardSurface = Color.Black.copy(alpha = 0.34f),
+            cardBorder = Color.White.copy(alpha = 0.18f),
+            folderSurface = Color.White.copy(alpha = 0.13f),
+            folderBorder = Color.White.copy(alpha = 0.24f),
+            accent = accentFallback,
+            chipSurface = Color.White.copy(alpha = 0.12f),
+            searchBarSurface = Color.White.copy(alpha = 0.14f)
+        )
+    } else {
+        FocusHomeThemeStyle(
+            gradientColors = listOf(top, base, bottom),
+            isDark = false,
+            primaryText = Color(0xFF0F172A),
+            secondaryText = Color(0xFF475569),
+            cardSurface = Color.White.copy(alpha = 0.88f),
+            cardBorder = Color(0xFF94A3B8).copy(alpha = 0.45f),
+            folderSurface = Color.White.copy(alpha = 0.82f),
+            folderBorder = Color(0xFF94A3B8).copy(alpha = 0.5f),
+            accent = accentFallback,
+            chipSurface = Color.White.copy(alpha = 0.72f),
+            searchBarSurface = Color.White.copy(alpha = 0.92f)
+        )
+    }
+}
+
+fun focusHomeThemeStyleForImage(accent: Color): FocusHomeThemeStyle = FocusHomeThemeStyle(
+    gradientColors = listOf(Color(0xFF0B111E), Color(0xFF0B111E)),
+    isDark = true,
+    primaryText = Color(0xFFFFFFFF),
+    secondaryText = Color(0xFFE2E8F0),
+    cardSurface = Color(0xFF0B111E).copy(alpha = 0.52f),
+    cardBorder = Color.White.copy(alpha = 0.24f),
+    folderSurface = Color(0xFF0B111E).copy(alpha = 0.46f),
+    folderBorder = Color.White.copy(alpha = 0.28f),
+    accent = accent,
+    chipSurface = Color(0xFF0B111E).copy(alpha = 0.48f),
+    searchBarSurface = Color(0xFF0B111E).copy(alpha = 0.54f)
+)
+
+@Composable
+fun resolveFocusHomeStyle(preferences: AppPreferencesEntity): FocusHomeThemeStyle {
+    val isDark = resolveDarkTheme(preferences.parsedThemeMode)
+    val accent = MaterialTheme.colorScheme.primary
+    return when (preferences.parsedHomeBackgroundMode) {
+        HomeBackgroundMode.FOLLOW_APP_THEME ->
+            focusHomeThemeStyleForAppTheme(isDark, preferences.parsedColorTheme)
+        HomeBackgroundMode.CUSTOM_IMAGE ->
+            if (preferences.homeBackgroundImagePath.isNotBlank()) {
+                focusHomeThemeStyleForImage(accent)
+            } else {
+                focusHomeThemeStyleForAppTheme(isDark, preferences.parsedColorTheme)
+            }
+        HomeBackgroundMode.PRESET_COLOR ->
+            if (preferences.customHomeColorHex.isNotBlank()) {
+                focusHomeThemeStyleForCustomColor(preferences.customHomeColorHex, accent)
+            } else {
+                focusHomeThemeStyle(preferences.parsedFocusHomeTheme)
+            }
+    }
+}
+
 val AppShapes = Shapes(
     small = RoundedCornerShape(10.dp),
     medium = RoundedCornerShape(16.dp),
@@ -703,8 +835,7 @@ fun FocusBlockTheme(
 ) {
     val surfaces = resolveSurfacePalette(
         darkTheme = darkTheme,
-        colorTheme = colorTheme,
-        focusHomeTheme = focusHomeTheme
+        colorTheme = colorTheme
     )
     val colorScheme = if (darkTheme) {
         buildDarkColorScheme(colorTheme, surfaces)

@@ -23,6 +23,7 @@ object SmartAppCategorizer {
 
     const val CATEGORY_GAME = "게임"
     const val CATEGORY_FINANCE = "금융 · 결제"
+    const val CATEGORY_SCHOOL = "학교 앱"
     const val CATEGORY_MESSENGER = "메신저 · 소통"
     const val CATEGORY_SNS = "SNS · 커뮤니티"
     const val CATEGORY_MEDIA = "영상 · 음악 · 미디어"
@@ -58,6 +59,7 @@ object SmartAppCategorizer {
 
     private val CATEGORY_COLORS = linkedMapOf(
         CATEGORY_FINANCE to "#0D9488",
+        CATEGORY_SCHOOL to "#0891B2",
         CATEGORY_MESSENGER to "#D97706",
         CATEGORY_SNS to "#EC4899",
         CATEGORY_MEDIA to "#9333EA",
@@ -154,6 +156,56 @@ object SmartAppCategorizer {
             labelWholeWords = listOf("pass", "pay", "bank", "wallet", "finance", "stock")
         ),
 
+        // 2B. School, University & Campus Apps (LMS, attendance, portals, school notices)
+        CategorySpec(
+            name = CATEGORY_SCHOOL,
+            colorHex = CATEGORY_COLORS.getValue(CATEGORY_SCHOOL),
+            packageSubstrings = listOf(
+                "everytime", "campuspick", "iamschool", "iamchool", "classting",
+                "hiclass", "ealimi", "e_alimi", "schoolbell", "schoolbox", "kidscall",
+                "kidsnote", "ebsoc", "ebsonline", "neis", "edu.go.kr", "kr.go.edunet", "keris",
+                "coursemos", "cosmos.lms", "ubion", "xinics", "learningx", "learnus",
+                "klms", "blackboard", "instructure.candroid", "instructure.parent",
+                "google.android.apps.classroom", "classdojo", "seesaw", "schoology",
+                "powerschool", "classcard", "classtool", "smartattend", "mattend",
+                "idcheck", "mobileid.univ", "libseat", "clicker", "mysnu",
+                "kr.ac.", "kr.hs.", "kr.ms.", "kr.es.", ".ac.kr", "ac.kr.", ".edu.",
+                "snu.ac", "ac.snu", "yonsei", "korea.ac", "ac.korea", "skku",
+                "hanyang", "cau.ac", "ac.cau", "khu.ac", "ac.khu", "kaist", "postech",
+                "pusan.ac", "knu.ac", "cnu.ac", "jnu.ac", "inha.ac", "ajou.ac", "konkuk",
+                "dongguk", "hongik", "ssu.ac", "dankook", "kookmin", "sejong.ac",
+                "mju.ac", "gachon", "hufs", "ewha", "sookmyung", "kyungpook",
+                "cbnu", "jbnu", "kangwon", "chosun", "ynu.ac", "donga.ac",
+                "pknu", "kmou", "kmu.ac", "uos.ac", "seoultech", "kw.ac",
+                "catholic.ac", "hansung", "sungshin", "duksung", "dongduk",
+                "syu.ac", "smu.ac", "karts", "knou", "cju.ac", "sch.ac",
+                "hoseo", "hannam", "woosong", "kunsan", "mokpo", "sunchon",
+                "changwon", "gyeongsang", "jejunu", "unist", "gist", "dgist", "kentech"
+            ),
+            packageSegments = listOf(
+                "school", "univ", "university", "campus", "college", "classroom",
+                "lms", "attend", "attendance", "haksa", "cybercampus", "everytime"
+            ),
+            labelSubstrings = listOf(
+                "학교", "대학교", "대학", "캠퍼스", "에브리타임", "캠퍼스픽",
+                "아이엠스쿨", "하이클래스", "클래스팅", "e알리미", "학교종이",
+                "키즈노트", "클래스룸", "블랙보드", "코스모스", "전자출결",
+                "출석", "모바일학생증", "학생증", "학사", "수강신청", "시간표",
+                "사이버캠퍼스", "열람실", "학식", "스쿨버스", "기숙사", "클래스카드",
+                "온라인클래스", "이학습터", "나이스", "교육청", "런어스", "포털",
+                "마이스누", "서울대", "연세대", "고려대", "한양대", "성균관", "서강대",
+                "중앙대", "경희대", "카이스트", "포스텍", "이화여대", "한국외대",
+                "건국대", "동국대", "홍익대", "국민대", "숭실대", "세종대", "단국대",
+                "아주대", "인하대", "부산대", "경북대", "전남대", "충남대", "전북대",
+                "충북대", "강원대", "제주대",
+                "learnus", "klms", "blackboard", "canvas", "classroom"
+            ),
+            labelWholeWords = listOf(
+                "school", "campus", "university", "college", "lms", "everytime",
+                "canvas", "blackboard", "classroom", "etl", "portal"
+            )
+        ),
+
         // 3. Messengers & Communication
         CategorySpec(
             name = CATEGORY_MESSENGER,
@@ -183,7 +235,7 @@ object SmartAppCategorizer {
             packageSubstrings = listOf(
                 "instagram", "facebook.katana", "facebook.lite", "instagram.barcelona",
                 "twitter", "tiktok", "zhiliaoapp.musically", "reddit", "naver.cafe",
-                "daum.android.cafe", "dcinside", "everytime", "teamblind", "pinterest",
+                "daum.android.cafe", "dcinside", "teamblind", "pinterest",
                 "linkedin", "snapchat", "tumblr", "bluesky", "mastodon", "kakao.story",
                 "fmkorea", "clien", "ruliweb", "ppomppu", "theqoo", "instiz",
                 "bobaedream", "tistory", "brunch", "naver.blog", "medium.reader"
@@ -191,7 +243,7 @@ object SmartAppCategorizer {
             packageSegments = listOf("threads", "blind", "social", "community", "blog", "forum"),
             labelSubstrings = listOf(
                 "인스타그램", "인스타", "페이스북", "스레드", "트위터", "틱톡",
-                "레딧", "네이버 카페", "다음 카페", "디시인사이드", "에브리타임",
+                "레딧", "네이버 카페", "다음 카페", "디시인사이드",
                 "블라인드", "핀터레스트", "링크드인", "스냅챗", "블로그", "브런치",
                 "티스토리", "커뮤니티", "카카오스토리"
             ),

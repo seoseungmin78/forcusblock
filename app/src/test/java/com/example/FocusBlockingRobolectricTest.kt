@@ -915,5 +915,86 @@ class FocusBlockingRobolectricTest {
 
         com.example.service.EarphoneAlarmScheduler.cancelTimer(app)
     }
+
+    @Test(timeout = 15_000)
+    fun appLaunchRoutineAndHomeWallpaper_persistInRoomV9AndAutoRecoverFromSnapshot() = runBlocking {
+        // Save independent home wallpaper color + app-wide color theme
+        app.repository.saveAppPreferences(
+            com.example.data.local.AppPreferencesEntity(
+                id = 1,
+                themeMode = com.example.data.local.AppThemeMode.DARK.name,
+                colorTheme = com.example.data.local.AppColorTheme.EMERALD.name,
+                focusHomeTheme = com.example.data.local.FocusHomeTheme.AURORA.name,
+                homeBackgroundMode = com.example.data.local.HomeBackgroundMode.PRESET_COLOR.name,
+                customHomeColorHex = "#1D1336",
+                homeBackgroundDimAlpha = 0.45f
+            )
+        )
+
+        val routine = com.example.data.local.AppLaunchRoutineEntity(
+            label = "아침 학교 출석체크",
+            targetPackageName = "com.everytime.v2",
+            targetAppName = "에브리타임",
+            hour = 8,
+            minute = 50,
+            daysOfWeekCsv = "1,2,3,4,5",
+            isEnabled = true,
+            wakeScreenWhenLocked = true
+        )
+        val savedId = app.repository.upsertAppLaunchRoutine(routine)
+        assertTrue("Inserted routine ID must be positive", savedId > 0L)
+
+        val storedRoutine = app.repository.getAppLaunchRoutineById(savedId)
+        assertEquals("아침 학교 출석체크", storedRoutine?.label)
+        assertEquals("com.everytime.v2", storedRoutine?.targetPackageName)
+        assertTrue(storedRoutine?.wakeScreenWhenLocked == true)
+
+        val scheduledAt = com.example.service.AppRoutineScheduler.scheduleRoutine(app, storedRoutine!!)
+        assertTrue("Scheduled routine trigger must be in the future", (scheduledAt ?: 0L) > System.currentTimeMillis())
+
+        // Save snapshot, wipe DB, and verify seamless auto-recovery
+        com.example.service.FocusSettingsBackupManager.saveAutoSnapshot(app, app.repository)
+        AppDatabase.resetForTesting()
+        app.getDatabasePath("focus_block.db").delete()
+
+        val freshRepo = com.example.data.repository.FocusRepository(AppDatabase.getInstance(app).focusDao())
+        val restored = com.example.service.FocusSettingsBackupManager.verifyAndAutoRestoreIfNeeded(app, freshRepo)
+        assertTrue("Snapshot containing routines & wallpaper prefs must auto-restore", restored)
+
+        val restoredPrefs = freshRepo.getAppPreferencesSnapshot()
+        assertEquals(com.example.data.local.AppColorTheme.EMERALD.name, restoredPrefs.colorTheme)
+        assertEquals(com.example.data.local.HomeBackgroundMode.PRESET_COLOR.name, restoredPrefs.homeBackgroundMode)
+        assertEquals("#1D1336", restoredPrefs.customHomeColorHex)
+        assertEquals(0.45f, restoredPrefs.homeBackgroundDimAlpha, 0.01f)
+
+        val restoredRoutines = freshRepo.getAllAppLaunchRoutines()
+        assertEquals(1, restoredRoutines.size)
+        assertEquals("com.everytime.v2", restoredRoutines.first().targetPackageName)
+        assertEquals("아침 학교 출석체크", restoredRoutines.first().label)
+        assertEquals("1,2,3,4,5", restoredRoutines.first().daysOfWeekCsv)
+
+        com.example.service.AppRoutineScheduler.cancelRoutine(app, savedId)
+    }
+
+    @Test(timeout = 15_000)
+    fun routineLaunchActivity_handlesMissingPackageGracefullyOnApi36() {
+        val intent = android.content.Intent(app, RoutineLaunchActivity::class.java).apply {
+            putExtra(RoutineLaunchActivity.EXTRA_ROUTINE_ID, 42L)
+            putExtra(RoutineLaunchActivity.EXTRA_TARGET_PACKAGE, "com.example.nonexistent.campus")
+            putExtra(RoutineLaunchActivity.EXTRA_TARGET_APP_NAME, "캠퍼스 앱")
+            putExtra(RoutineLaunchActivity.EXTRA_ROUTINE_LABEL, "수업 출석 체크")
+            putExtra(RoutineLaunchActivity.EXTRA_WAKE_WHEN_LOCKED, true)
+            putExtra(RoutineLaunchActivity.EXTRA_PREVIEW_MODE, true)
+        }
+        val controller = Robolectric.buildActivity(RoutineLaunchActivity::class.java, intent)
+            .create()
+            .start()
+            .resume()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertFalse("RoutineLaunchActivity should stay visible with fallback handoff UI if target app isn't launched immediately", controller.get().isFinishing)
+        controller.pause().stop().destroy()
+    }
 }
+
 

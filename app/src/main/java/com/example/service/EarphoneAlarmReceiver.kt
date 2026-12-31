@@ -31,6 +31,31 @@ class EarphoneAlarmReceiver : BroadcastReceiver() {
                 EarphoneAlarmRingingService.startTimerRinging(context)
             }
 
+            AppRoutineScheduler.ACTION_APP_ROUTINE_TRIGGER -> {
+                val routineId = intent.getLongExtra(AppRoutineScheduler.EXTRA_ROUTINE_ID, -1L)
+                if (routineId > 0L) {
+                    val pendingResult = goAsync()
+                    CoroutineScope(Dispatchers.IO).launch {
+                        try {
+                            val app = context.applicationContext as? FocusBlockApp ?: return@launch
+                            val routine = app.repository.getAppLaunchRoutineById(routineId) ?: return@launch
+                            if (!routine.isEnabled) return@launch
+                            val now = System.currentTimeMillis()
+                            app.repository.markAppLaunchRoutineExecuted(routine.id, now)
+                            if (routine.isRepeating) {
+                                // Schedule next repeating day slightly in the future
+                                AppRoutineScheduler.scheduleRoutine(app, routine, now + 60_000L)
+                            } else {
+                                app.repository.setAppLaunchRoutineEnabled(routine.id, false)
+                            }
+                            AppRoutineScheduler.triggerRoutineExecution(app, routine)
+                        } finally {
+                            pendingResult.finish()
+                        }
+                    }
+                }
+            }
+
             Intent.ACTION_BOOT_COMPLETED,
             Intent.ACTION_MY_PACKAGE_REPLACED,
             Intent.ACTION_TIME_CHANGED,
@@ -42,6 +67,7 @@ class EarphoneAlarmReceiver : BroadcastReceiver() {
                         val app = context.applicationContext as? FocusBlockApp ?: return@launch
                         FocusSettingsBackupManager.verifyAndAutoRestoreIfNeeded(app, app.repository)
                         EarphoneAlarmScheduler.rescheduleAllEnabled(app, app.repository)
+                        AppRoutineScheduler.rescheduleAllEnabled(app, app.repository)
 
                         if (action == Intent.ACTION_BOOT_COMPLETED || action == Intent.ACTION_MY_PACKAGE_REPLACED) {
                             val now = System.currentTimeMillis()

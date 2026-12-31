@@ -3,12 +3,14 @@ package com.example.ui.viewmodel
 import android.app.Application
 import android.content.ComponentName
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.net.VpnService
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.FocusBlockApp
 import com.example.data.local.AppColorTheme
+import com.example.data.local.AppLaunchRoutineEntity
 import com.example.data.local.AppListMode
 import com.example.data.local.AppPreferencesEntity
 import com.example.data.local.AppThemeMode
@@ -21,6 +23,7 @@ import com.example.data.local.EarphoneTimerStateEntity
 import com.example.data.local.EmergencyPassEntity
 import com.example.data.local.FocusHomeTheme
 import com.example.data.local.GlobalAllowlistEntity
+import com.example.data.local.HomeBackgroundMode
 import com.example.data.local.HomeFolderEntity
 import com.example.data.local.PomodoroPhase
 import com.example.data.local.PomodoroStateEntity
@@ -31,6 +34,7 @@ import com.example.data.local.WebsiteRuleType
 import com.example.data.repository.AppUsageEntry
 import com.example.data.repository.InstalledAppInfo
 import com.example.data.repository.SystemPermissionStatus
+import com.example.service.AppRoutineScheduler
 import com.example.service.AudioDeviceMonitor
 import com.example.service.AudioEnvironmentStatus
 import com.example.service.EarphoneAlarmDecisionEngine
@@ -41,6 +45,7 @@ import com.example.service.FocusDnsVpnService
 import com.example.service.FocusGuardForegroundService
 import com.example.service.FocusQuickTileService
 import com.example.service.FocusRuleEvaluator
+import com.example.service.HomeWallpaperStorage
 import com.example.service.PomodoroCycleEngine
 import com.example.service.PomodoroTransitionKind
 import com.example.service.RankedWebsiteItem
@@ -101,6 +106,7 @@ data class FocusUiState(
     val blockedWebsites: List<BlockedWebsiteEntity> = emptyList(),
     val websiteGuardConfig: WebsiteGuardConfigEntity = WebsiteGuardConfigEntity(),
     val earphoneAlarms: List<EarphoneAlarmEntity> = emptyList(),
+    val appLaunchRoutines: List<AppLaunchRoutineEntity> = emptyList(),
     val earphoneTimer: EarphoneTimerStateEntity = EarphoneTimerStateEntity(),
     val appPreferences: AppPreferencesEntity = AppPreferencesEntity(),
     val homeFolders: List<HomeFolderEntity> = emptyList(),
@@ -315,14 +321,16 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
 
     val uiState: StateFlow<FocusUiState> = combine(
         mergedBaseFlow,
-        extrasFlow
-    ) { base, extras ->
+        extrasFlow,
+        repository.appLaunchRoutines
+    ) { base, extras, routines ->
         base.copy(
             homeFolders = extras.homeFolders,
             pomodoro = extras.pomodoro,
             contextTriggers = extras.contextTriggers,
             emergencyPass = extras.emergencyPass,
-            earphoneTimer = extras.earphoneTimer
+            earphoneTimer = extras.earphoneTimer,
+            appLaunchRoutines = routines
         )
     }.stateIn(
         scope = viewModelScope,
@@ -1028,6 +1036,62 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         EarphoneAlarmRingingService.startRinging(app, alarm.id, isSnooze = true)
     }
 
+    // ---- Scheduled App Auto-Launch Routines (Works Over Lockscreen) ----
+
+    fun saveAppLaunchRoutine(routine: AppLaunchRoutineEntity) {
+        if (routine.targetPackageName.isBlank()) {
+            snackbarMessage.value = "실행할 앱을 먼저 선택해 주세요."
+            return
+        }
+        viewModelScope.launch {
+            val savedId = repository.upsertAppLaunchRoutine(routine)
+            val persisted = routine.copy(id = savedId)
+            val triggerAt = AppRoutineScheduler.scheduleRoutine(app, persisted)
+            val timeStr = EarphoneAlarmDecisionEngine.formatFullKoreanTime(persisted.hour, persisted.minute)
+            snackbarMessage.value = if (triggerAt != null) {
+                val countdown = EarphoneAlarmDecisionEngine.formatCountdownUntil(
+                    triggerAt,
+                    System.currentTimeMillis()
+                )
+                "'${persisted.targetAppName}' 자동 실행 루틴 저장됨 ($timeStr · $countdown)"
+            } else {
+                "'${persisted.targetAppName}' 자동 실행 루틴을 저장했습니다."
+            }
+        }
+    }
+
+    fun toggleAppLaunchRoutine(routine: AppLaunchRoutineEntity, enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setAppLaunchRoutineEnabled(routine.id, enabled)
+            val updated = routine.copy(isEnabled = enabled)
+            if (enabled) {
+                val triggerAt = AppRoutineScheduler.scheduleRoutine(app, updated)
+                if (triggerAt != null) {
+                    val countdown = EarphoneAlarmDecisionEngine.formatCountdownUntil(
+                        triggerAt,
+                        System.currentTimeMillis()
+                    )
+                    snackbarMessage.value = "'${routine.targetAppName}' 루틴 켜짐 · $countdown"
+                }
+            } else {
+                AppRoutineScheduler.cancelRoutine(app, routine.id)
+                snackbarMessage.value = "'${routine.targetAppName}' 루틴을 껐습니다."
+            }
+        }
+    }
+
+    fun deleteAppLaunchRoutine(routine: AppLaunchRoutineEntity) {
+        viewModelScope.launch {
+            AppRoutineScheduler.cancelRoutine(app, routine.id)
+            repository.deleteAppLaunchRoutine(routine.id)
+            snackbarMessage.value = "'${routine.label.ifBlank { routine.targetAppName }}' 루틴을 삭제했습니다."
+        }
+    }
+
+    fun testRunAppLaunchRoutine(routine: AppLaunchRoutineEntity) {
+        AppRoutineScheduler.triggerRoutineExecution(app, routine)
+    }
+
     fun activateStrictMode(
         durationMillis: Long,
         lockProfiles: Boolean,
@@ -1047,7 +1111,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // ---- Theme & Focus Home Folder Actions ----
+    // ---- Theme & Independent Focus Home Wallpaper Actions ----
 
     fun updateAppThemeMode(mode: AppThemeMode) {
         viewModelScope.launch {
@@ -1063,16 +1127,84 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setHomeBackgroundFollowAppTheme() {
+        viewModelScope.launch {
+            val current = repository.getAppPreferencesSnapshot()
+            repository.saveAppPreferences(
+                current.copy(
+                    homeBackgroundMode = HomeBackgroundMode.FOLLOW_APP_THEME.name,
+                    customHomeColorHex = ""
+                )
+            )
+            snackbarMessage.value = "홈 배경화면이 앱 전체 테마 색상을 따라갑니다."
+        }
+    }
+
     fun updateFocusHomeTheme(homeTheme: FocusHomeTheme) {
         viewModelScope.launch {
             val current = repository.getAppPreferencesSnapshot()
             repository.saveAppPreferences(
                 current.copy(
                     focusHomeTheme = homeTheme.name,
-                    colorTheme = com.example.ui.theme.defaultColorThemeFor(homeTheme).name,
-                    themeMode = com.example.ui.theme.defaultThemeModeFor(homeTheme).name
+                    homeBackgroundMode = HomeBackgroundMode.PRESET_COLOR.name,
+                    customHomeColorHex = ""
                 )
             )
+        }
+    }
+
+    fun updateHomeCustomColor(hex: String) {
+        viewModelScope.launch {
+            val current = repository.getAppPreferencesSnapshot()
+            repository.saveAppPreferences(
+                current.copy(
+                    homeBackgroundMode = HomeBackgroundMode.PRESET_COLOR.name,
+                    customHomeColorHex = hex
+                )
+            )
+        }
+    }
+
+    fun setHomeWallpaperImage(uri: Uri) {
+        viewModelScope.launch {
+            val current = repository.getAppPreferencesSnapshot()
+            val savedPath = HomeWallpaperStorage.importWallpaperFromUri(
+                context = app,
+                sourceUri = uri
+            )
+            if (savedPath != null) {
+                repository.saveAppPreferences(
+                    current.copy(
+                        homeBackgroundMode = HomeBackgroundMode.CUSTOM_IMAGE.name,
+                        homeBackgroundImagePath = savedPath
+                    )
+                )
+                snackbarMessage.value = "홈 배경 이미지를 적용했습니다."
+            } else {
+                snackbarMessage.value = "선택한 이미지를 불러오지 못했습니다. 다른 사진을 선택해 주세요."
+            }
+        }
+    }
+
+    fun clearHomeWallpaperImage() {
+        viewModelScope.launch {
+            val current = repository.getAppPreferencesSnapshot()
+            HomeWallpaperStorage.deleteWallpaper(app, current.homeBackgroundImagePath)
+            repository.saveAppPreferences(
+                current.copy(
+                    homeBackgroundMode = HomeBackgroundMode.FOLLOW_APP_THEME.name,
+                    homeBackgroundImagePath = ""
+                )
+            )
+            snackbarMessage.value = "홈 배경 이미지를 제거하고 앱 테마 배경으로 복원했습니다."
+        }
+    }
+
+    fun updateHomeBackgroundDimAlpha(alpha: Float) {
+        val clamped = alpha.coerceIn(0.10f, 0.75f)
+        viewModelScope.launch {
+            val current = repository.getAppPreferencesSnapshot()
+            repository.saveAppPreferences(current.copy(homeBackgroundDimAlpha = clamped))
         }
     }
 

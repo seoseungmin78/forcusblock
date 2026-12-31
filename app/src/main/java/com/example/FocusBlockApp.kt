@@ -5,6 +5,7 @@ import com.example.data.local.AppDatabase
 import com.example.data.repository.FocusRepository
 import com.example.data.repository.InstalledAppsProvider
 import com.example.data.repository.UsageStatsProvider
+import com.example.service.AppRoutineScheduler
 import com.example.service.BlockEnforcementEngine
 import com.example.service.EarphoneAlarmScheduler
 import com.example.service.FocusNotificationHelper
@@ -76,6 +77,7 @@ class FocusBlockApp : Application() {
             )
             if (restored) {
                 EarphoneAlarmScheduler.rescheduleAllEnabled(this@FocusBlockApp, repository)
+                AppRoutineScheduler.rescheduleAllEnabled(this@FocusBlockApp, repository)
             }
 
             // Continuously mirror any manual setting change to focus_settings_snapshot.json
@@ -110,6 +112,8 @@ class FocusBlockApp : Application() {
                 }
             ) { core, extra ->
                 core to extra
+            }.combine(repository.appLaunchRoutines) { pair, routines ->
+                pair to routines
             }
                 .drop(1)
                 .collect {

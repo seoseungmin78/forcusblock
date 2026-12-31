@@ -242,6 +242,17 @@ enum class FocusHomeTheme(val displayName: String, val subtitle: String) {
     }
 }
 
+enum class HomeBackgroundMode(val displayName: String) {
+    FOLLOW_APP_THEME("앱 전체 테마 따라가기"),
+    PRESET_COLOR("배경 색상 / 프리셋"),
+    CUSTOM_IMAGE("내 사진 배경화면");
+
+    companion object {
+        fun fromStored(value: String): HomeBackgroundMode =
+            entries.firstOrNull { it.name == value } ?: FOLLOW_APP_THEME
+    }
+}
+
 @Entity(tableName = "app_preferences")
 data class AppPreferencesEntity(
     @PrimaryKey val id: Int = 1,
@@ -250,7 +261,11 @@ data class AppPreferencesEntity(
     val focusHomeTheme: String = FocusHomeTheme.MIDNIGHT.name,
     val showBlockedInHome: Boolean = false,
     val autoCategorizeNewApps: Boolean = false,
-    val knownCategorizedPackagesCsv: String = ""
+    val knownCategorizedPackagesCsv: String = "",
+    val homeBackgroundMode: String = HomeBackgroundMode.FOLLOW_APP_THEME.name,
+    val homeBackgroundImagePath: String = "",
+    val homeBackgroundDimAlpha: Float = 0.35f,
+    val customHomeColorHex: String = ""
 ) {
     val parsedThemeMode: AppThemeMode
         get() = AppThemeMode.fromStored(themeMode)
@@ -260,6 +275,9 @@ data class AppPreferencesEntity(
 
     val parsedFocusHomeTheme: FocusHomeTheme
         get() = FocusHomeTheme.fromStored(focusHomeTheme)
+
+    val parsedHomeBackgroundMode: HomeBackgroundMode
+        get() = HomeBackgroundMode.fromStored(homeBackgroundMode)
 
     val knownCategorizedPackages: Set<String>
         get() = knownCategorizedPackagesCsv
@@ -430,6 +448,31 @@ data class EarphoneTimerStateEntity(
     companion object {
         const val SYNTHETIC_TIMER_ALARM_ID = -777L
     }
+}
+
+@Entity(tableName = "app_launch_routines")
+data class AppLaunchRoutineEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val label: String = "",
+    val targetPackageName: String = "",
+    val targetAppName: String = "",
+    val hour: Int = 8,
+    val minute: Int = 30,
+    val daysOfWeekCsv: String = "",
+    val isEnabled: Boolean = true,
+    val wakeScreenWhenLocked: Boolean = true,
+    val lastExecutedAtMillis: Long = 0L,
+    val createdAt: Long = System.currentTimeMillis()
+) {
+    val daysOfWeek: Set<Int>
+        get() = daysOfWeekCsv
+            .split(",")
+            .mapNotNull { it.trim().toIntOrNull() }
+            .filter { it in 1..7 }
+            .toSet()
+
+    val isRepeating: Boolean
+        get() = daysOfWeek.isNotEmpty()
 }
 
 

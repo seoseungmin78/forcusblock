@@ -1,5 +1,6 @@
 package com.example.data.repository
 
+import com.example.data.local.AppLaunchRoutineEntity
 import com.example.data.local.AppListMode
 import com.example.data.local.AppPreferencesEntity
 import com.example.data.local.BlockEventEntity
@@ -61,6 +62,8 @@ class FocusRepository(private val dao: FocusDao) {
 
     val earphoneTimerState: Flow<EarphoneTimerStateEntity> =
         dao.observeEarphoneTimerState().map { it ?: EarphoneTimerStateEntity() }
+
+    val appLaunchRoutines: Flow<List<AppLaunchRoutineEntity>> = dao.observeAppLaunchRoutines()
 
     fun observeLastSevenDaysEvents(): Flow<List<BlockEventEntity>> {
         val cal = Calendar.getInstance().apply {
@@ -339,6 +342,30 @@ class FocusRepository(private val dao: FocusDao) {
         dao.saveEarphoneTimerState(state.copy(id = 1))
     }
 
+    suspend fun getAllAppLaunchRoutines(): List<AppLaunchRoutineEntity> =
+        dao.getAllAppLaunchRoutines()
+
+    suspend fun getEnabledAppLaunchRoutines(): List<AppLaunchRoutineEntity> =
+        dao.getEnabledAppLaunchRoutines()
+
+    suspend fun getAppLaunchRoutineById(id: Long): AppLaunchRoutineEntity? =
+        dao.getAppLaunchRoutineById(id)
+
+    suspend fun upsertAppLaunchRoutine(routine: AppLaunchRoutineEntity): Long =
+        dao.upsertAppLaunchRoutine(routine)
+
+    suspend fun setAppLaunchRoutineEnabled(id: Long, enabled: Boolean) {
+        dao.setAppLaunchRoutineEnabled(id, enabled)
+    }
+
+    suspend fun markAppLaunchRoutineExecuted(id: Long, timestamp: Long) {
+        dao.markAppLaunchRoutineExecuted(id, timestamp)
+    }
+
+    suspend fun deleteAppLaunchRoutine(id: Long) {
+        dao.deleteAppLaunchRoutineById(id)
+    }
+
     suspend fun restoreAllFromBackup(
         quickBlock: QuickBlockStateEntity,
         globalAllowlist: GlobalAllowlistEntity,
@@ -350,7 +377,8 @@ class FocusRepository(private val dao: FocusDao) {
         homeFolders: List<HomeFolderEntity>? = null,
         contextTriggerConfig: ContextTriggerConfigEntity? = null,
         earphoneTimerState: EarphoneTimerStateEntity? = null,
-        emergencyPassEligiblePackagesCsv: String? = null
+        emergencyPassEligiblePackagesCsv: String? = null,
+        appLaunchRoutines: List<AppLaunchRoutineEntity>? = null
     ) {
         dao.saveQuickBlockState(quickBlock.copy(id = 1))
         dao.saveGlobalAllowlist(globalAllowlist.copy(id = 1, defaultsInitialized = true))
@@ -395,6 +423,13 @@ class FocusRepository(private val dao: FocusDao) {
             dao.saveEmergencyPassState(
                 existingPass.copy(id = 1, eligiblePackagesCsv = emergencyPassEligiblePackagesCsv)
             )
+        }
+
+        if (appLaunchRoutines != null) {
+            dao.clearAllAppLaunchRoutines()
+            for (routine in appLaunchRoutines) {
+                dao.upsertAppLaunchRoutine(routine.copy(id = 0))
+            }
         }
     }
 }

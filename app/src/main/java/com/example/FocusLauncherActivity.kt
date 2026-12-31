@@ -1,11 +1,13 @@
 package com.example
 
 import android.content.Intent
+import android.graphics.Bitmap
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -55,6 +57,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -65,6 +68,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
@@ -79,20 +84,22 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.AppPreferencesEntity
 import com.example.data.local.GlobalAllowlistEntity
+import com.example.data.local.HomeBackgroundMode
 import com.example.data.local.QuickBlockStateEntity
 import com.example.data.repository.InstalledAppInfo
 import com.example.service.FocusRuleEvaluator
+import com.example.service.HomeWallpaperStorage
 import com.example.ui.components.AppIconView
-import com.example.ui.theme.CobaltLight
 import com.example.ui.theme.FocusBlockTheme
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.MintAccent
-import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.StrictAmberLight
-import com.example.ui.theme.focusHomeThemeStyle
 import com.example.ui.theme.resolveDarkTheme
+import com.example.ui.theme.resolveFocusHomeStyle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private enum class LauncherFilter(val label: String) {
     ALL("전체"),
@@ -157,8 +164,20 @@ private fun FocusLauncherScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val themeStyle = remember(preferences.focusHomeTheme) {
-        focusHomeThemeStyle(preferences.parsedFocusHomeTheme)
+    val bgMode = preferences.parsedHomeBackgroundMode
+    val themeStyle = resolveFocusHomeStyle(preferences)
+    val wallpaperBitmap by produceState<Bitmap?>(
+        initialValue = null,
+        key1 = bgMode,
+        key2 = preferences.homeBackgroundImagePath
+    ) {
+        value = if (bgMode == HomeBackgroundMode.CUSTOM_IMAGE && preferences.homeBackgroundImagePath.isNotBlank()) {
+            withContext(Dispatchers.IO) {
+                HomeWallpaperStorage.loadWallpaperBitmap(preferences.homeBackgroundImagePath)
+            }
+        } else {
+            null
+        }
     }
 
     val quickBlock by app.repository.quickBlockState.collectAsStateWithLifecycle(
@@ -256,10 +275,30 @@ private fun FocusLauncherScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Brush.verticalGradient(themeStyle.gradientColors))
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .imePadding()
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
+            if (wallpaperBitmap != null && bgMode == HomeBackgroundMode.CUSTOM_IMAGE) {
+                Image(
+                    bitmap = wallpaperBitmap!!.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Color.Black.copy(
+                                alpha = preferences.homeBackgroundDimAlpha.coerceIn(0.10f, 0.75f)
+                            )
+                        )
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .imePadding()
+            ) {
                 // Top Bar: Status Pill + FocusBlock Settings + Default Home Switcher
                 Row(
                     modifier = Modifier
@@ -299,7 +338,7 @@ private fun FocusLauncherScreen(
                                 modifier = Modifier
                                     .size(8.dp)
                                     .clip(CircleShape)
-                                    .background(if (blockedCount > 0) themeStyle.accent else CobaltLight)
+                                    .background(if (blockedCount > 0) themeStyle.accent else MaterialTheme.colorScheme.primary)
                             )
                             Text(
                                 text = when {
@@ -372,7 +411,7 @@ private fun FocusLauncherScreen(
                     LauncherFilterPill(
                         label = "${LauncherFilter.ALL.label} $totalCount",
                         selected = selectedFilter == LauncherFilter.ALL,
-                        accent = CobaltLight,
+                        accent = MaterialTheme.colorScheme.primary,
                         primaryText = themeStyle.primaryText,
                         secondaryText = themeStyle.secondaryText,
                         chipSurface = themeStyle.chipSurface,
@@ -442,7 +481,7 @@ private fun FocusLauncherScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.Shield,
                                         contentDescription = null,
-                                        tint = Color.White.copy(alpha = 0.45f),
+                                        tint = themeStyle.secondaryText.copy(alpha = 0.65f),
                                         modifier = Modifier.size(38.dp)
                                     )
                                     Text(
@@ -452,7 +491,7 @@ private fun FocusLauncherScreen(
                                             "표시할 앱이 없습니다"
                                         },
                                         style = MaterialTheme.typography.titleSmall,
-                                        color = Color.White.copy(alpha = 0.72f)
+                                        color = themeStyle.secondaryText
                                     )
                                 }
                             }

@@ -1122,7 +1122,7 @@ private fun QuickBlockHeroCard(
                             modifier = Modifier
                                 .size(8.dp)
                                 .clip(CircleShape)
-                                .background(if (isRunning || isAllowlist) MintAccent else CobaltLight)
+                                .background(if (isRunning || isAllowlist) MintAccent else MaterialTheme.colorScheme.primary)
                         )
                         Text(
                             text = when {
@@ -1140,8 +1140,8 @@ private fun QuickBlockHeroCard(
                 if (isRunning) {
                     CountdownArcGauge(
                         progress = uiState.quickBlockProgress,
-                        accentStart = if (isAllowlist) MintAccent else CobaltLight,
-                        accentEnd = if (isAllowlist) CobaltLight else MintAccent,
+                        accentStart = if (isAllowlist) MintAccent else MaterialTheme.colorScheme.primary,
+                        accentEnd = if (isAllowlist) MaterialTheme.colorScheme.primary else MintAccent,
                         trackColor = Color.White.copy(alpha = 0.12f),
                         size = 186.dp,
                         strokeWidth = 12.dp
@@ -1236,7 +1236,7 @@ private fun QuickBlockHeroCard(
                                 colors = FilterChipDefaults.filterChipColors(
                                     containerColor = Color.White.copy(alpha = 0.08f),
                                     labelColor = Color.White.copy(alpha = 0.85f),
-                                    selectedContainerColor = CobaltLight.copy(alpha = 0.35f),
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
                                     selectedLabelColor = Color.White
                                 ),
                                 border = FilterChipDefaults.filterChipBorder(
@@ -1312,8 +1312,8 @@ private fun QuickBlockHeroCard(
                                     .testTag("quick_block_start_button"),
                                 shape = RoundedCornerShape(16.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (isAllowlist) MintAccent else CobaltLight,
-                                    contentColor = Color(0xFF061533)
+                                    containerColor = if (isAllowlist) MintAccent else MaterialTheme.colorScheme.primary,
+                                    contentColor = if (isAllowlist) Color(0xFF061533) else MaterialTheme.colorScheme.onPrimary
                                 )
                             ) {
                                 Icon(

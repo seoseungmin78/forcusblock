@@ -212,7 +212,7 @@ fun WebsitesScreen(
                                             if (config.isEnabled && isVpnActive) {
                                                 MintAccent.copy(alpha = 0.2f)
                                             } else {
-                                                CobaltLight.copy(alpha = 0.2f)
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
                                             }
                                         ),
                                     contentAlignment = Alignment.Center
@@ -224,7 +224,7 @@ fun WebsitesScreen(
                                             Icons.Rounded.PublicOff
                                         },
                                         contentDescription = null,
-                                        tint = if (config.isEnabled && isVpnActive) MintAccent else CobaltLight,
+                                        tint = if (config.isEnabled && isVpnActive) MintAccent else MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(24.dp)
                                     )
                                 }

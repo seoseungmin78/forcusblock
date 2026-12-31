@@ -199,4 +199,32 @@ interface FocusDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveEarphoneTimerState(state: EarphoneTimerStateEntity)
+
+    // Scheduled App Launch Routines
+    @Query("SELECT * FROM app_launch_routines ORDER BY hour ASC, minute ASC, id ASC")
+    fun observeAppLaunchRoutines(): Flow<List<AppLaunchRoutineEntity>>
+
+    @Query("SELECT * FROM app_launch_routines ORDER BY hour ASC, minute ASC, id ASC")
+    suspend fun getAllAppLaunchRoutines(): List<AppLaunchRoutineEntity>
+
+    @Query("SELECT * FROM app_launch_routines WHERE isEnabled = 1 ORDER BY hour ASC, minute ASC")
+    suspend fun getEnabledAppLaunchRoutines(): List<AppLaunchRoutineEntity>
+
+    @Query("SELECT * FROM app_launch_routines WHERE id = :id LIMIT 1")
+    suspend fun getAppLaunchRoutineById(id: Long): AppLaunchRoutineEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAppLaunchRoutine(routine: AppLaunchRoutineEntity): Long
+
+    @Query("UPDATE app_launch_routines SET isEnabled = :enabled WHERE id = :id")
+    suspend fun setAppLaunchRoutineEnabled(id: Long, enabled: Boolean)
+
+    @Query("UPDATE app_launch_routines SET lastExecutedAtMillis = :timestamp WHERE id = :id")
+    suspend fun markAppLaunchRoutineExecuted(id: Long, timestamp: Long)
+
+    @Query("DELETE FROM app_launch_routines WHERE id = :id")
+    suspend fun deleteAppLaunchRoutineById(id: Long)
+
+    @Query("DELETE FROM app_launch_routines")
+    suspend fun clearAllAppLaunchRoutines()
 }

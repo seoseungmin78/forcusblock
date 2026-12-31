@@ -51,6 +51,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -65,16 +66,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.local.AppLaunchRoutineEntity
 import com.example.data.local.EarphoneAlarmEntity
 import com.example.data.local.EarphoneTimerStateEntity
+import com.example.data.repository.InstalledAppsProvider
 import com.example.service.EarphoneAlarmDecisionEngine
 import com.example.service.RingerModeState
+import com.example.ui.components.AppLaunchRoutineCard
+import com.example.ui.components.AppLaunchRoutineHeroCard
+import com.example.ui.components.AppLaunchRoutinePermissionBanner
+import com.example.ui.components.AppRoutineEditorSheet
 import com.example.ui.components.EarphoneStopwatchSection
 import com.example.ui.components.EarphoneTimerSection
-import com.example.ui.theme.CobaltLight
 import com.example.ui.theme.JetBrainsMonoFamily
-import com.example.ui.theme.MintAccent
 import com.example.ui.theme.LocalFocusChromePalette
+import com.example.ui.theme.MintAccent
 import com.example.ui.theme.StrictAmberLight
 import com.example.ui.viewmodel.FocusUiState
 import com.example.ui.viewmodel.StopwatchUiState
@@ -83,12 +89,18 @@ import com.example.ui.viewmodel.StopwatchUiState
 @Composable
 fun EarphoneAlarmsScreen(
     uiState: FocusUiState,
+    appsProvider: InstalledAppsProvider? = null,
     onAddAlarm: () -> Unit,
     onEditAlarm: (EarphoneAlarmEntity) -> Unit,
     onToggleAlarm: (EarphoneAlarmEntity, Boolean) -> Unit,
     onDeleteAlarm: (EarphoneAlarmEntity) -> Unit,
     onTestRingAlarm: (EarphoneAlarmEntity) -> Unit,
     onOpenExactAlarmSettings: () -> Unit,
+    onOpenOverlayPermissionSettings: () -> Unit = {},
+    onSaveRoutine: (AppLaunchRoutineEntity) -> Unit = {},
+    onToggleRoutine: (AppLaunchRoutineEntity, Boolean) -> Unit = { _, _ -> },
+    onDeleteRoutine: (AppLaunchRoutineEntity) -> Unit = {},
+    onTestRunRoutine: (AppLaunchRoutineEntity) -> Unit = {},
     stopwatchState: StopwatchUiState = StopwatchUiState(),
     onStartTimer: (Long, String) -> Unit = { _, _ -> },
     onPauseTimer: () -> Unit = {},
@@ -103,11 +115,15 @@ fun EarphoneAlarmsScreen(
     showHeader: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    var selectedSubTab by rememberSaveable { mutableIntStateOf(0) } // 0=알람, 1=타이머, 2=스톱워치
+    var selectedSubTab by rememberSaveable { mutableIntStateOf(0) } // 0=알람, 1=타이머, 2=스톱워치, 3=앱 루틴
+    var editingRoutine by remember { mutableStateOf<AppLaunchRoutineEntity?>(null) }
+    var isRoutineEditorOpen by remember { mutableStateOf(false) }
 
     val alarms = uiState.earphoneAlarms
+    val routines = uiState.appLaunchRoutines
     val audioStatus = uiState.audioStatus
     val isTimerRunning = uiState.earphoneTimer.isCurrentlyRunning(uiState.nowMillis)
+    val hasActiveRoutine = routines.any { it.isEnabled }
     val nextTriggerPair = remember(alarms, uiState.nowMillis) {
         alarms
             .filter { it.isEnabled }
@@ -127,7 +143,7 @@ fun EarphoneAlarmsScreen(
                 start = 20.dp,
                 end = 20.dp,
                 top = if (showHeader) 16.dp else 8.dp,
-                bottom = if (selectedSubTab == 0) 92.dp else 28.dp
+                bottom = if (selectedSubTab == 0 || selectedSubTab == 3) 92.dp else 28.dp
             ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -136,12 +152,12 @@ fun EarphoneAlarmsScreen(
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = "이어폰 알람 · 타이머",
+                            text = "이어폰 알람 · 타이머 · 앱 루틴",
                             style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "이어폰 연결과 무음·진동 모드에 따라 안전하게 울리는 알람·타이머·스톱워치",
+                            text = "이어폰 알람·타이머·스톱워치 및 잠금화면 자동 앱 실행 루틴",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -149,13 +165,14 @@ fun EarphoneAlarmsScreen(
                 }
             }
 
-            // 3-Way Mode Switcher: 알람 | 타이머 | 스톱워치
+            // 4-Way Mode Switcher: 알람 | 타이머 | 스톱워치 | 앱 루틴
             item {
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     SegmentedButton(
                         selected = selectedSubTab == 0,
                         onClick = { selectedSubTab = 0 },
-                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 3),
+                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 4),
+                        icon = {},
                         modifier = Modifier.testTag("earphone_subtab_alarm")
                     ) {
                         Text(
@@ -167,11 +184,12 @@ fun EarphoneAlarmsScreen(
                     SegmentedButton(
                         selected = selectedSubTab == 1,
                         onClick = { selectedSubTab = 1 },
-                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 3),
+                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 4),
+                        icon = {},
                         modifier = Modifier.testTag("earphone_subtab_timer")
                     ) {
                         Text(
-                            text = if (isTimerRunning) "타이머 ●" else "타이머",
+                            text = if (isTimerRunning) "타이머●" else "타이머",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -179,11 +197,25 @@ fun EarphoneAlarmsScreen(
                     SegmentedButton(
                         selected = selectedSubTab == 2,
                         onClick = { selectedSubTab = 2 },
-                        shape = SegmentedButtonDefaults.itemShape(index = 2, count = 3),
+                        shape = SegmentedButtonDefaults.itemShape(index = 2, count = 4),
+                        icon = {},
                         modifier = Modifier.testTag("earphone_subtab_stopwatch")
                     ) {
                         Text(
-                            text = if (stopwatchState.isRunning) "스톱워치 ●" else "스톱워치",
+                            text = if (stopwatchState.isRunning) "스톱워치●" else "스톱워치",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    SegmentedButton(
+                        selected = selectedSubTab == 3,
+                        onClick = { selectedSubTab = 3 },
+                        shape = SegmentedButtonDefaults.itemShape(index = 3, count = 4),
+                        icon = {},
+                        modifier = Modifier.testTag("earphone_subtab_routines")
+                    ) {
+                        Text(
+                            text = if (hasActiveRoutine) "앱 루틴●" else "앱 루틴",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -258,6 +290,39 @@ fun EarphoneAlarmsScreen(
                         onResetStopwatch = onResetStopwatch
                     )
                 }
+            } else if (selectedSubTab == 3) {
+                item {
+                    AppLaunchRoutineHeroCard(
+                        uiState = uiState,
+                        onAddRoutine = {
+                            editingRoutine = null
+                            isRoutineEditorOpen = true
+                        }
+                    )
+                }
+                item {
+                    AppLaunchRoutinePermissionBanner(
+                        canScheduleExactAlarms = uiState.canScheduleExactAlarms,
+                        overlayGranted = uiState.permissionStatus.overlayGranted,
+                        onOpenExactAlarmSettings = onOpenExactAlarmSettings,
+                        onOpenOverlayPermissionSettings = onOpenOverlayPermissionSettings
+                    )
+                }
+                if (routines.isNotEmpty() && appsProvider != null) {
+                    items(routines, key = { it.id }) { routine ->
+                        AppLaunchRoutineCard(
+                            routine = routine,
+                            appsProvider = appsProvider,
+                            onEdit = {
+                                editingRoutine = routine
+                                isRoutineEditorOpen = true
+                            },
+                            onToggle = { enabled -> onToggleRoutine(routine, enabled) },
+                            onDelete = { onDeleteRoutine(routine) },
+                            onTestRun = { onTestRunRoutine(routine) }
+                        )
+                    }
+                }
             } else {
             // Live Audio Environment Hero Card
             item {
@@ -295,7 +360,7 @@ fun EarphoneAlarmsScreen(
                                         if (connected) {
                                             MintAccent.copy(alpha = 0.2f)
                                         } else {
-                                            CobaltLight.copy(alpha = 0.18f)
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
                                         }
                                     ),
                                 contentAlignment = Alignment.Center
@@ -303,7 +368,7 @@ fun EarphoneAlarmsScreen(
                                 Icon(
                                     imageVector = if (connected) Icons.Rounded.Headphones else Icons.Rounded.HeadsetOff,
                                     contentDescription = null,
-                                    tint = if (connected) MintAccent else CobaltLight,
+                                    tint = if (connected) MintAccent else MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(24.dp)
                                 )
                             }
@@ -510,7 +575,7 @@ fun EarphoneAlarmsScreen(
             }
         }
 
-        // Add Alarm FAB (only on Alarm sub-tab)
+        // Add Alarm or App Routine FAB
         if (selectedSubTab == 0) {
             ExtendedFloatingActionButton(
                 onClick = onAddAlarm,
@@ -528,7 +593,46 @@ fun EarphoneAlarmsScreen(
                     .padding(20.dp)
                     .testTag("add_earphone_alarm_fab")
             )
+        } else if (selectedSubTab == 3) {
+            ExtendedFloatingActionButton(
+                onClick = {
+                    editingRoutine = null
+                    isRoutineEditorOpen = true
+                },
+                icon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "앱 자동 실행 루틴 추가"
+                    )
+                },
+                text = { Text("새 앱 루틴", fontWeight = FontWeight.Bold) },
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(20.dp)
+                    .testTag("add_app_routine_fab")
+            )
         }
+    }
+
+    if (isRoutineEditorOpen && appsProvider != null) {
+        AppRoutineEditorSheet(
+            initialRoutine = editingRoutine,
+            installedApps = uiState.installedApps,
+            appsProvider = appsProvider,
+            onDismiss = { isRoutineEditorOpen = false },
+            onSave = { saved ->
+                onSaveRoutine(saved)
+                isRoutineEditorOpen = false
+            },
+            onDelete = if (editingRoutine != null) {
+                { target ->
+                    onDeleteRoutine(target)
+                    isRoutineEditorOpen = false
+                }
+            } else null
+        )
     }
 }
 

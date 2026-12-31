@@ -54,12 +54,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.local.AppPreferencesEntity
 import com.example.service.FocusRuleEvaluator
 import com.example.ui.theme.FocusBlockTheme
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.MintAccent
-import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.ObsidianSurface
 import kotlinx.coroutines.delay
 
 class BlockShieldActivity : ComponentActivity() {
@@ -75,9 +75,16 @@ class BlockShieldActivity : ComponentActivity() {
         val initialRemaining = intent.getLongExtra(EXTRA_REMAINING_MILLIS, 0L)
         val mindfulPause = intent.getBooleanExtra(EXTRA_MINDFUL_PAUSE, false)
         val isPreview = intent.getBooleanExtra(EXTRA_IS_PREVIEW, false)
+        val app = applicationContext as FocusBlockApp
 
         setContent {
-            FocusBlockTheme(darkTheme = true) {
+            val prefs by app.repository.appPreferences.collectAsStateWithLifecycle(
+                initialValue = AppPreferencesEntity()
+            )
+            FocusBlockTheme(
+                darkTheme = true,
+                colorTheme = prefs.parsedColorTheme
+            ) {
                 BackHandler {
                     navigateHomeOrClose(isPreview)
                 }
@@ -158,10 +165,11 @@ private fun BlockShieldScreen(
         quotes[(blockedAppName.hashCode().and(0x7fffffff)) % quotes.size]
     }
 
+    val shieldBg = MaterialTheme.colorScheme.background
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(ObsidianBg)
+            .background(shieldBg)
     ) {
         Image(
             painter = painterResource(id = R.drawable.img_focus_shield_banner_1797210964887),
@@ -176,9 +184,9 @@ private fun BlockShieldScreen(
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            ObsidianBg.copy(alpha = 0.65f),
-                            ObsidianBg.copy(alpha = 0.92f),
-                            ObsidianBg
+                            shieldBg.copy(alpha = 0.65f),
+                            shieldBg.copy(alpha = 0.92f),
+                            shieldBg
                         )
                     )
                 )
@@ -267,7 +275,7 @@ private fun BlockShieldScreen(
                 )
 
                 Surface(
-                    color = ObsidianSurface.copy(alpha = 0.85f),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
                     shape = RoundedCornerShape(20.dp),
                     modifier = Modifier
                         .fillMaxWidth()
