@@ -56,6 +56,33 @@ class EarphoneAlarmReceiver : BroadcastReceiver() {
                 }
             }
 
+            PomodoroScheduleScheduler.ACTION_POMODORO_SCHEDULE_TRIGGER -> {
+                val scheduleId = intent.getLongExtra(PomodoroScheduleScheduler.EXTRA_POMODORO_SCHEDULE_ID, -1L)
+                if (scheduleId > 0L) {
+                    val pendingResult = goAsync()
+                    CoroutineScope(Dispatchers.IO).launch {
+                        try {
+                            val app = context.applicationContext as? FocusBlockApp ?: return@launch
+                            PomodoroScheduleScheduler.executeScheduledPomodoro(app, scheduleId)
+                        } finally {
+                            pendingResult.finish()
+                        }
+                    }
+                }
+            }
+
+            PomodoroScheduleScheduler.ACTION_POMODORO_PHASE_TICK -> {
+                val pendingResult = goAsync()
+                CoroutineScope(Dispatchers.IO).launch {
+                    try {
+                        val app = context.applicationContext as? FocusBlockApp ?: return@launch
+                        PomodoroScheduleScheduler.handlePhaseTick(app)
+                    } finally {
+                        pendingResult.finish()
+                    }
+                }
+            }
+
             Intent.ACTION_BOOT_COMPLETED,
             Intent.ACTION_MY_PACKAGE_REPLACED,
             Intent.ACTION_TIME_CHANGED,
@@ -68,11 +95,14 @@ class EarphoneAlarmReceiver : BroadcastReceiver() {
                         FocusSettingsBackupManager.verifyAndAutoRestoreIfNeeded(app, app.repository)
                         EarphoneAlarmScheduler.rescheduleAllEnabled(app, app.repository)
                         AppRoutineScheduler.rescheduleAllEnabled(app, app.repository)
+                        PomodoroScheduleScheduler.rescheduleAllEnabled(app, app.repository)
 
                         if (action == Intent.ACTION_BOOT_COMPLETED || action == Intent.ACTION_MY_PACKAGE_REPLACED) {
                             val now = System.currentTimeMillis()
                             val quick = app.repository.getQuickBlockStateSnapshot()
+                            val pomodoro = app.repository.getPomodoroStateSnapshot()
                             val hasActiveRules = quick.isCurrentlyRunning(now) ||
+                                pomodoro.isBlockingNow(now) ||
                                 app.repository.getEnabledProfiles().isNotEmpty()
                             if (hasActiveRules) {
                                 FocusGuardForegroundService.start(app)

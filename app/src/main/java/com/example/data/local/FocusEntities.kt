@@ -393,6 +393,39 @@ data class PomodoroStateEntity(
         ruleName.ifBlank { if (isEnglish) "Quick Block" else "빠른 차단" }
 }
 
+@Entity(tableName = "pomodoro_schedules")
+data class PomodoroScheduleEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val label: String = "",
+    val hour: Int = 9,
+    val minute: Int = 0,
+    val daysOfWeekCsv: String = "",
+    val focusMinutes: Int = 25,
+    val breakMinutes: Int = 5,
+    val totalCycles: Int = 4,
+    val selectedProfileId: Long = -1L,
+    val ruleName: String = "",
+    val isEnabled: Boolean = true,
+    val lastTriggeredAtMillis: Long = 0L,
+    val createdAt: Long = System.currentTimeMillis()
+) {
+    val daysOfWeek: Set<Int>
+        get() = daysOfWeekCsv
+            .split(",")
+            .mapNotNull { it.trim().toIntOrNull() }
+            .filter { it in 1..7 }
+            .toSet()
+
+    val isRepeating: Boolean
+        get() = daysOfWeek.isNotEmpty()
+
+    val formattedTime24h: String
+        get() = String.format("%02d:%02d", hour.coerceIn(0, 23), minute.coerceIn(0, 59))
+
+    fun displayRuleName(isEnglish: Boolean = false): String =
+        ruleName.ifBlank { if (isEnglish) "Quick Block" else "빠른 차단" }
+}
+
 @Entity(tableName = "context_trigger_config")
 data class ContextTriggerConfigEntity(
     @PrimaryKey val id: Int = 1,

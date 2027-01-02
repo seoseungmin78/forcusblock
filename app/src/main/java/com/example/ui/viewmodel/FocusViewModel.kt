@@ -27,6 +27,7 @@ import com.example.data.local.GlobalAllowlistEntity
 import com.example.data.local.HomeBackgroundMode
 import com.example.data.local.HomeFolderEntity
 import com.example.data.local.PomodoroPhase
+import com.example.data.local.PomodoroScheduleEntity
 import com.example.data.local.PomodoroStateEntity
 import com.example.data.local.QuickBlockStateEntity
 import com.example.data.local.StrictModeEntity
@@ -50,6 +51,7 @@ import com.example.service.FocusRuleEvaluator
 import com.example.service.FocusSettingsBackupManager
 import com.example.service.HomeWallpaperStorage
 import com.example.service.PomodoroCycleEngine
+import com.example.service.PomodoroScheduleScheduler
 import com.example.service.PomodoroTransitionKind
 import com.example.service.RankedWebsiteItem
 import com.example.service.SettingsBackupSummary
@@ -120,6 +122,7 @@ data class FocusUiState(
     val appPreferences: AppPreferencesEntity = AppPreferencesEntity(),
     val homeFolders: List<HomeFolderEntity> = emptyList(),
     val pomodoro: PomodoroStateEntity = PomodoroStateEntity(),
+    val pomodoroSchedules: List<PomodoroScheduleEntity> = emptyList(),
     val contextTriggers: ContextTriggerConfigEntity = ContextTriggerConfigEntity(),
     val emergencyPass: EmergencyPassEntity = EmergencyPassEntity(),
     val audioStatus: AudioEnvironmentStatus = AudioEnvironmentStatus(),
@@ -346,11 +349,13 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         mergedBaseFlow,
         extrasFlow,
         repository.appLaunchRoutines,
-        deviceAdminActive
-    ) { base, extras, routines, isAdminActive ->
+        deviceAdminActive,
+        repository.pomodoroSchedules
+    ) { base, extras, routines, isAdminActive, pomSchedules ->
         base.copy(
             homeFolders = extras.homeFolders,
             pomodoro = extras.pomodoro,
+            pomodoroSchedules = pomSchedules,
             contextTriggers = extras.contextTriggers,
             emergencyPass = extras.emergencyPass,
             earphoneTimer = extras.earphoneTimer,
@@ -440,6 +445,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
                         repository.savePomodoroState(step.nextState)
                         when (step.transition) {
                             PomodoroTransitionKind.ENTERED_BREAK -> {
+                                PomodoroScheduleScheduler.schedulePhaseTransition(app, step.nextState.phaseEndTimeMillis)
                                 if (!quick.isCurrentlyRunning(now)) {
                                     notificationHelper.cancelQuickBlockNotification()
                                 }
@@ -451,6 +457,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
                             }
 
                             PomodoroTransitionKind.ENTERED_NEXT_FOCUS -> {
+                                PomodoroScheduleScheduler.schedulePhaseTransition(app, step.nextState.phaseEndTimeMillis)
                                 val durationMs = step.shouldStartQuickBlockForMillis
                                     ?: (step.nextState.focusMinutes * 60_000L)
                                 val status = usageStatsProvider.checkPermissionStatus()
@@ -472,6 +479,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
                             }
 
                             PomodoroTransitionKind.COMPLETED_ALL_CYCLES -> {
+                                PomodoroScheduleScheduler.cancelPhaseTransition(app)
                                 if (!quick.isCurrentlyRunning(now)) {
                                     notificationHelper.cancelQuickBlockNotification()
                                 }
@@ -1542,6 +1550,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         val focusMs = startedPomodoro.focusMinutes * 60_000L
         viewModelScope.launch {
             repository.savePomodoroState(startedPomodoro)
+            PomodoroScheduleScheduler.schedulePhaseTransition(app, startedPomodoro.phaseEndTimeMillis)
             wakeClockTicker()
             if (status.usageAccessGranted) {
                 FocusGuardForegroundService.start(app)
@@ -1567,6 +1576,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             repository.savePomodoroState(state.pomodoro.copy(isActive = false, phaseEndTimeMillis = 0L))
+            PomodoroScheduleScheduler.cancelPhaseTransition(app)
             if (!state.isQuickBlockRunning) {
                 notificationHelper.cancelQuickBlockNotification()
             }
@@ -1574,6 +1584,90 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
             FocusStatusWidgetProvider.requestUpdate(app)
             FocusQuickTileService.requestTileRefresh(app)
             snackbarMessage.value = "뽀모도로 루틴을 종료했습니다."
+        }
+    }
+
+    fun savePomodoroSchedule(schedule: PomodoroScheduleEntity) {
+        val state = uiState.value
+        if (schedule.id > 0L && state.isStrictModeLocked && state.strictMode.lockProfiles) {
+            snackbarMessage.value = "엄격 모드 잠금 중에는 뽀모도로 예약 알람을 수정할 수 없습니다."
+            return
+        }
+        val matchedProfile = if (schedule.selectedProfileId > 0L) {
+            state.profiles.firstOrNull { it.id == schedule.selectedProfileId }
+        } else {
+            null
+        }
+        val cleaned = schedule.copy(
+            label = schedule.label.trim(),
+            hour = schedule.hour.coerceIn(0, 23),
+            minute = schedule.minute.coerceIn(0, 59),
+            focusMinutes = schedule.focusMinutes.coerceIn(1, 180),
+            breakMinutes = schedule.breakMinutes.coerceIn(1, 60),
+            totalCycles = schedule.totalCycles.coerceIn(1, 12),
+            selectedProfileId = matchedProfile?.id ?: -1L,
+            ruleName = matchedProfile?.name?.trim().orEmpty()
+        )
+        viewModelScope.launch {
+            val savedId = repository.upsertPomodoroSchedule(cleaned)
+            val saved = cleaned.copy(id = if (cleaned.id > 0L) cleaned.id else savedId)
+            val title = saved.label.ifBlank { saved.displayRuleName(isEnglish = false) }
+            if (saved.isEnabled) {
+                val triggerAt = PomodoroScheduleScheduler.scheduleAlarm(app, saved)
+                val countdown = if (triggerAt != null) {
+                    EarphoneAlarmDecisionEngine.formatCountdownUntil(triggerAt, System.currentTimeMillis())
+                } else {
+                    ""
+                }
+                snackbarMessage.value = if (countdown.isNotBlank()) {
+                    "뽀모도로 예약 저장됨 [$title] · $countdown"
+                } else {
+                    "뽀모도로 예약을 저장했습니다 [$title]."
+                }
+            } else {
+                PomodoroScheduleScheduler.cancelAlarm(app, saved.id)
+                snackbarMessage.value = "뽀모도로 예약을 저장했습니다 (꺼짐)."
+            }
+        }
+    }
+
+    fun togglePomodoroSchedule(schedule: PomodoroScheduleEntity, enabled: Boolean) {
+        val state = uiState.value
+        if (!enabled && state.isStrictModeLocked && state.strictMode.lockProfiles) {
+            snackbarMessage.value = "엄격 모드 잠금 중에는 뽀모도로 예약 알람을 끌 수 없습니다."
+            return
+        }
+        viewModelScope.launch {
+            repository.setPomodoroScheduleEnabled(schedule.id, enabled)
+            val updated = schedule.copy(isEnabled = enabled)
+            val title = updated.label.ifBlank { updated.displayRuleName(isEnglish = false) }
+            if (enabled) {
+                val triggerAt = PomodoroScheduleScheduler.scheduleAlarm(app, updated)
+                if (triggerAt != null) {
+                    val countdown = EarphoneAlarmDecisionEngine.formatCountdownUntil(
+                        triggerAt,
+                        System.currentTimeMillis()
+                    )
+                    snackbarMessage.value = "'$title' 뽀모도로 알람 켜짐 · $countdown"
+                }
+            } else {
+                PomodoroScheduleScheduler.cancelAlarm(app, schedule.id)
+                snackbarMessage.value = "'$title' 뽀모도로 알람을 껐습니다."
+            }
+        }
+    }
+
+    fun deletePomodoroSchedule(schedule: PomodoroScheduleEntity) {
+        val state = uiState.value
+        if (state.isStrictModeLocked && state.strictMode.lockProfiles) {
+            snackbarMessage.value = "엄격 모드 잠금 중에는 뽀모도로 예약 알람을 삭제할 수 없습니다."
+            return
+        }
+        viewModelScope.launch {
+            PomodoroScheduleScheduler.cancelAlarm(app, schedule.id)
+            repository.deletePomodoroSchedule(schedule.id)
+            val title = schedule.label.ifBlank { schedule.displayRuleName(isEnglish = false) }
+            snackbarMessage.value = "'$title' 뽀모도로 예약을 삭제했습니다."
         }
     }
 

@@ -26,10 +26,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Coffee
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
@@ -76,9 +78,11 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.AppListMode
 import com.example.data.local.ContextTriggerConfigEntity
 import com.example.data.local.PomodoroPhase
+import com.example.data.local.PomodoroScheduleEntity
 import com.example.data.repository.InstalledAppInfo
 import com.example.data.repository.InstalledAppsProvider
 import com.example.service.FocusRuleEvaluator
+import com.example.service.PomodoroScheduleScheduler
 import com.example.service.SmartAppCategorizer
 import com.example.ui.i18n.formatDurationLocalized
 import com.example.ui.i18n.isEnglishUi
@@ -111,6 +115,9 @@ fun PomodoroRoutineCard(
     uiState: FocusUiState,
     onStartPomodoro: (focusMinutes: Int, breakMinutes: Int, totalCycles: Int, selectedProfileId: Long) -> Unit,
     onStopPomodoro: () -> Unit,
+    onSavePomodoroSchedule: (PomodoroScheduleEntity) -> Unit = {},
+    onTogglePomodoroSchedule: (PomodoroScheduleEntity, Boolean) -> Unit = { _, _ -> },
+    onDeletePomodoroSchedule: (PomodoroScheduleEntity) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var focusMinutes by rememberSaveable { mutableIntStateOf(uiState.pomodoro.focusMinutes.coerceIn(5, 120)) }
@@ -118,6 +125,8 @@ fun PomodoroRoutineCard(
     var totalCycles by rememberSaveable { mutableIntStateOf(uiState.pomodoro.totalCycles.coerceIn(1, 12)) }
     var selectedProfileId by rememberSaveable { mutableLongStateOf(uiState.pomodoro.selectedProfileId) }
     var showCustomDurations by rememberSaveable { mutableStateOf(false) }
+    var showScheduleEditor by remember { mutableStateOf(false) }
+    var editingSchedule by remember { mutableStateOf<PomodoroScheduleEntity?>(null) }
 
     val activeProfile = remember(selectedProfileId, uiState.profiles) {
         if (selectedProfileId > 0L) uiState.profiles.firstOrNull { it.id == selectedProfileId } else null
@@ -505,6 +514,208 @@ fun PomodoroRoutineCard(
                     )
                 }
             }
+
+            // Scheduled Auto-Start Pomodoro Alarms Section
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Alarm,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = tr("자동 시작 알람", "Auto-Start Alarms"),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                TextButton(
+                    onClick = {
+                        editingSchedule = null
+                        showScheduleEditor = true
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("pomodoro_add_schedule_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = tr("예약 추가", "Add"),
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            if (uiState.pomodoroSchedules.isEmpty()) {
+                Text(
+                    text = tr(
+                        "설정한 시간이 되면 뽀모도로가 자동으로 시작됩니다.",
+                        "Pomodoro will start automatically at your scheduled time."
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    uiState.pomodoroSchedules.forEach { schedule ->
+                        PomodoroScheduleRowItem(
+                            schedule = schedule,
+                            isEnglish = isEn,
+                            isLockedByStrict = uiState.isStrictModeLocked && uiState.strictMode.lockProfiles,
+                            onEdit = {
+                                editingSchedule = schedule
+                                showScheduleEditor = true
+                            },
+                            onToggle = { enabled -> onTogglePomodoroSchedule(schedule, enabled) },
+                            onDelete = { onDeletePomodoroSchedule(schedule) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showScheduleEditor) {
+        PomodoroScheduleEditorSheet(
+            uiState = uiState,
+            existing = editingSchedule,
+            defaultFocusMinutes = focusMinutes,
+            defaultBreakMinutes = breakMinutes,
+            defaultTotalCycles = totalCycles,
+            defaultProfileId = effectiveProfileId,
+            onDismiss = {
+                showScheduleEditor = false
+                editingSchedule = null
+            },
+            onSave = onSavePomodoroSchedule,
+            onDelete = if (editingSchedule != null) onDeletePomodoroSchedule else null
+        )
+    }
+}
+
+@Composable
+private fun PomodoroScheduleRowItem(
+    schedule: PomodoroScheduleEntity,
+    isEnglish: Boolean,
+    isLockedByStrict: Boolean,
+    onEdit: () -> Unit,
+    onToggle: (Boolean) -> Unit,
+    onDelete: () -> Unit
+) {
+    val isPm = schedule.hour >= 12
+    val displayHour12 = when {
+        schedule.hour == 0 -> 12
+        schedule.hour > 12 -> schedule.hour - 12
+        else -> schedule.hour
+    }
+    val timeText = if (isEnglish) {
+        String.format("%02d:%02d %s", displayHour12, schedule.minute, if (isPm) "PM" else "AM")
+    } else {
+        String.format("%s %02d:%02d", if (isPm) "오후" else "오전", displayHour12, schedule.minute)
+    }
+    val repeatText = PomodoroScheduleScheduler.formatDaysShort(schedule.daysOfWeek, isEnglish)
+    val ruleLabel = schedule.displayRuleName(isEnglish)
+    val titlePrefix = schedule.label.takeIf { it.isNotBlank() }?.let { "$it · " }.orEmpty()
+    val detailText = if (isEnglish) {
+        "$titlePrefix$ruleLabel · ${schedule.focusMinutes}/${schedule.breakMinutes} × ${schedule.totalCycles}x"
+    } else {
+        "$titlePrefix$ruleLabel · ${schedule.focusMinutes}/${schedule.breakMinutes} × ${schedule.totalCycles}세트"
+    }
+
+    Surface(
+        onClick = onEdit,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(
+            alpha = if (schedule.isEnabled) 0.55f else 0.28f
+        ),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("pomodoro_schedule_item_${schedule.id}")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = timeText,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontFamily = JetBrainsMonoFamily,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = if (schedule.isEnabled) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(
+                            alpha = if (schedule.isEnabled) 0.85f else 0.35f
+                        ),
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text(
+                            text = repeatText,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = detailText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (!isLockedByStrict) {
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.testTag("pomodoro_schedule_delete_${schedule.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = tr("예약 삭제", "Delete schedule"),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            Switch(
+                checked = schedule.isEnabled,
+                onCheckedChange = onToggle,
+                enabled = !isLockedByStrict || !schedule.isEnabled,
+                modifier = Modifier.testTag("pomodoro_schedule_toggle_${schedule.id}")
+            )
         }
     }
 }

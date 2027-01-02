@@ -227,4 +227,32 @@ interface FocusDao {
 
     @Query("DELETE FROM app_launch_routines")
     suspend fun clearAllAppLaunchRoutines()
+
+    // Scheduled Auto-Start Pomodoro Alarms
+    @Query("SELECT * FROM pomodoro_schedules ORDER BY hour ASC, minute ASC, id ASC")
+    fun observePomodoroSchedules(): Flow<List<PomodoroScheduleEntity>>
+
+    @Query("SELECT * FROM pomodoro_schedules ORDER BY hour ASC, minute ASC, id ASC")
+    suspend fun getAllPomodoroSchedules(): List<PomodoroScheduleEntity>
+
+    @Query("SELECT * FROM pomodoro_schedules WHERE isEnabled = 1 ORDER BY hour ASC, minute ASC")
+    suspend fun getEnabledPomodoroSchedules(): List<PomodoroScheduleEntity>
+
+    @Query("SELECT * FROM pomodoro_schedules WHERE id = :id LIMIT 1")
+    suspend fun getPomodoroScheduleById(id: Long): PomodoroScheduleEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPomodoroSchedule(schedule: PomodoroScheduleEntity): Long
+
+    @Query("UPDATE pomodoro_schedules SET isEnabled = :enabled WHERE id = :id")
+    suspend fun setPomodoroScheduleEnabled(id: Long, enabled: Boolean)
+
+    @Query("UPDATE pomodoro_schedules SET lastTriggeredAtMillis = :timestamp WHERE id = :id")
+    suspend fun markPomodoroScheduleTriggered(id: Long, timestamp: Long)
+
+    @Query("DELETE FROM pomodoro_schedules WHERE id = :id")
+    suspend fun deletePomodoroScheduleById(id: Long)
+
+    @Query("DELETE FROM pomodoro_schedules")
+    suspend fun clearAllPomodoroSchedules()
 }

@@ -682,6 +682,9 @@ private fun FocusBlockAppShell(
                                 onSelectLanguage = viewModel::updateAppLanguage,
                                 onStartPomodoro = viewModel::startPomodoro,
                                 onStopPomodoro = viewModel::stopPomodoro,
+                                onSavePomodoroSchedule = viewModel::savePomodoroSchedule,
+                                onTogglePomodoroSchedule = viewModel::togglePomodoroSchedule,
+                                onDeletePomodoroSchedule = viewModel::deletePomodoroSchedule,
                                 onActivateEmergencyPass = viewModel::activateEmergencyPass,
                                 onUpdateEmergencyPassEligiblePackages = viewModel::updateEmergencyPassEligiblePackages,
                                 onRequestAddQuickTile = {

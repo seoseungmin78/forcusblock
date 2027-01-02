@@ -20,6 +20,7 @@ import com.example.data.local.FocusHomeTheme
 import com.example.data.local.GlobalAllowlistEntity
 import com.example.data.local.HomeBackgroundMode
 import com.example.data.local.HomeFolderEntity
+import com.example.data.local.PomodoroScheduleEntity
 import com.example.data.local.WebsiteGuardConfigEntity
 import com.example.data.local.WebsiteRuleType
 import com.example.data.repository.FocusRepository
@@ -43,6 +44,7 @@ data class SettingsBackupSummary(
     val alarmsCount: Int,
     val homeFoldersCount: Int = 0,
     val appLaunchRoutinesCount: Int = 0,
+    val pomodoroSchedulesCount: Int = 0,
     val hasContextTriggers: Boolean = false,
     val hasCustomPreferences: Boolean = false,
     val hasCustomTimerPrefs: Boolean = false
@@ -54,6 +56,7 @@ data class SettingsBackupSummary(
             alarmsCount > 0 ||
             homeFoldersCount > 0 ||
             appLaunchRoutinesCount > 0 ||
+            pomodoroSchedulesCount > 0 ||
             hasContextTriggers ||
             hasCustomPreferences ||
             hasCustomTimerPrefs
@@ -159,6 +162,7 @@ object FocusSettingsBackupManager {
         if (repository.getAllBlockedWebsites().isNotEmpty()) return true
         if (repository.getAllEarphoneAlarms().isNotEmpty()) return true
         if (repository.getAllAppLaunchRoutines().isNotEmpty()) return true
+        if (repository.getAllPomodoroSchedules().isNotEmpty()) return true
         if (repository.getAllHomeFolders().isNotEmpty()) return true
         val webCfg = repository.getWebsiteGuardConfigSnapshot()
         if (webCfg.isEnabled) return true
@@ -200,6 +204,7 @@ object FocusSettingsBackupManager {
         val websites = repository.getAllBlockedWebsites()
         val alarms = repository.getAllEarphoneAlarms()
         val routines = repository.getAllAppLaunchRoutines()
+        val pomodoroSchedules = repository.getAllPomodoroSchedules()
         val appPrefs = repository.getAppPreferencesSnapshot()
         val homeFolders = repository.getAllHomeFolders()
         val contextTriggers = repository.getContextTriggerConfigSnapshot()
@@ -344,6 +349,29 @@ object FocusSettingsBackupManager {
             )
 
             put(
+                "pomodoroSchedules",
+                JSONArray().apply {
+                    for (s in pomodoroSchedules) {
+                        put(
+                            JSONObject().apply {
+                                put("label", s.label)
+                                put("hour", s.hour)
+                                put("minute", s.minute)
+                                put("daysOfWeekCsv", s.daysOfWeekCsv)
+                                put("focusMinutes", s.focusMinutes)
+                                put("breakMinutes", s.breakMinutes)
+                                put("totalCycles", s.totalCycles)
+                                put("selectedProfileId", s.selectedProfileId)
+                                put("ruleName", s.ruleName)
+                                put("isEnabled", s.isEnabled)
+                                put("createdAt", s.createdAt)
+                            }
+                        )
+                    }
+                }
+            )
+
+            put(
                 "homeFolders",
                 JSONArray().apply {
                     for (f in homeFolders) {
@@ -400,6 +428,7 @@ object FocusSettingsBackupManager {
             alarmsCount = alarms.size,
             homeFoldersCount = homeFolders.size,
             appLaunchRoutinesCount = routines.size,
+            pomodoroSchedulesCount = pomodoroSchedules.size,
             hasContextTriggers = contextTriggers.hasAnyTriggerEnabled,
             hasCustomPreferences = appPrefs.themeMode != AppThemeMode.SYSTEM.name ||
                 appPrefs.colorTheme != AppColorTheme.COBALT.name ||
@@ -638,6 +667,32 @@ object FocusSettingsBackupManager {
             null
         }
 
+        val pomodoroArray = root.optJSONArray("pomodoroSchedules")
+        val restoredPomodoroSchedules: List<PomodoroScheduleEntity>? = if (pomodoroArray != null) {
+            buildList {
+                for (i in 0 until pomodoroArray.length()) {
+                    val obj = pomodoroArray.optJSONObject(i) ?: continue
+                    add(
+                        PomodoroScheduleEntity(
+                            label = obj.optString("label", ""),
+                            hour = obj.optInt("hour", 9).coerceIn(0, 23),
+                            minute = obj.optInt("minute", 0).coerceIn(0, 59),
+                            daysOfWeekCsv = obj.optString("daysOfWeekCsv", ""),
+                            focusMinutes = obj.optInt("focusMinutes", 25).coerceIn(1, 180),
+                            breakMinutes = obj.optInt("breakMinutes", 5).coerceIn(1, 60),
+                            totalCycles = obj.optInt("totalCycles", 4).coerceIn(1, 12),
+                            selectedProfileId = obj.optLong("selectedProfileId", -1L),
+                            ruleName = obj.optString("ruleName", ""),
+                            isEnabled = obj.optBoolean("isEnabled", true),
+                            createdAt = obj.optLong("createdAt", System.currentTimeMillis())
+                        )
+                    )
+                }
+            }
+        } else {
+            null
+        }
+
         repository.restoreAllFromBackup(
             quickBlock = restoredQuick,
             globalAllowlist = restoredAllowlist,
@@ -650,7 +705,8 @@ object FocusSettingsBackupManager {
             contextTriggerConfig = restoredTriggers,
             earphoneTimerState = restoredTimer,
             emergencyPassEligiblePackagesCsv = restoredEmergencyEligibleCsv,
-            appLaunchRoutines = restoredRoutines
+            appLaunchRoutines = restoredRoutines,
+            pomodoroSchedules = restoredPomodoroSchedules
         )
 
         return SettingsBackupSummary(
@@ -661,6 +717,7 @@ object FocusSettingsBackupManager {
             alarmsCount = restoredAlarms.size,
             homeFoldersCount = restoredFolders?.size ?: 0,
             appLaunchRoutinesCount = restoredRoutines?.size ?: 0,
+            pomodoroSchedulesCount = restoredPomodoroSchedules?.size ?: 0,
             hasContextTriggers = restoredTriggers?.hasAnyTriggerEnabled == true,
             hasCustomPreferences = restoredPrefs != null && (
                 restoredPrefs.themeMode != AppThemeMode.SYSTEM.name ||
@@ -696,6 +753,7 @@ object FocusSettingsBackupManager {
             root.has("profiles") ||
             root.has("earphoneAlarms") ||
             root.has("appLaunchRoutines") ||
+            root.has("pomodoroSchedules") ||
             root.has("homeFolders") ||
             root.has("blockedWebsites") ||
             root.has("appPreferences")
@@ -784,6 +842,13 @@ object FocusSettingsBackupManager {
                 timerObj.optInt("volumePercent", 80) != 80
             )
 
+        val pomodoroSchedulesArray = root.optJSONArray("pomodoroSchedules")
+        val pomodoroSchedulesCount = if (pomodoroSchedulesArray != null) {
+            (0 until pomodoroSchedulesArray.length()).count { idx ->
+                pomodoroSchedulesArray.optJSONObject(idx) != null
+            }
+        } else 0
+
         return SettingsBackupSummary(
             quickBlockAppsCount = quickPackagesCount,
             globalAllowlistCount = allowlistCount,
@@ -792,6 +857,7 @@ object FocusSettingsBackupManager {
             alarmsCount = alarmsCount,
             homeFoldersCount = foldersCount,
             appLaunchRoutinesCount = routinesCount,
+            pomodoroSchedulesCount = pomodoroSchedulesCount,
             hasContextTriggers = hasContextTriggers,
             hasCustomPreferences = hasCustomPrefs,
             hasCustomTimerPrefs = hasCustomTimer
@@ -857,13 +923,16 @@ object FocusSettingsBackupManager {
         parseBackupPreview(jsonText)
         val previousAlarms = repository.getAllEarphoneAlarms()
         val previousRoutines = repository.getAllAppLaunchRoutines()
+        val previousPomodoros = repository.getAllPomodoroSchedules()
         previousAlarms.forEach { EarphoneAlarmScheduler.cancelAlarm(context, it.id) }
         previousRoutines.forEach { AppRoutineScheduler.cancelRoutine(context, it.id) }
+        previousPomodoros.forEach { PomodoroScheduleScheduler.cancelAlarm(context, it.id) }
 
         val summary = importFromJson(repository, jsonText)
         saveAutoSnapshot(context, repository)
         EarphoneAlarmScheduler.rescheduleAllEnabled(context, repository)
         AppRoutineScheduler.rescheduleAllEnabled(context, repository)
+        PomodoroScheduleScheduler.rescheduleAllEnabled(context, repository)
         return summary
     }
 }

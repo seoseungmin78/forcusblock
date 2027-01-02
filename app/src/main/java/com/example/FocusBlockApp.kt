@@ -10,6 +10,7 @@ import com.example.service.BlockEnforcementEngine
 import com.example.service.EarphoneAlarmScheduler
 import com.example.service.FocusNotificationHelper
 import com.example.service.FocusSettingsBackupManager
+import com.example.service.PomodoroScheduleScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -78,6 +79,7 @@ class FocusBlockApp : Application() {
             if (restored) {
                 EarphoneAlarmScheduler.rescheduleAllEnabled(this@FocusBlockApp, repository)
                 AppRoutineScheduler.rescheduleAllEnabled(this@FocusBlockApp, repository)
+                PomodoroScheduleScheduler.rescheduleAllEnabled(this@FocusBlockApp, repository)
             }
 
             // Continuously mirror any manual setting change to focus_settings_snapshot.json
@@ -114,6 +116,8 @@ class FocusBlockApp : Application() {
                 core to extra
             }.combine(repository.appLaunchRoutines) { pair, routines ->
                 pair to routines
+            }.combine(repository.pomodoroSchedules) { triple, pomodoroSchedules ->
+                triple to pomodoroSchedules
             }
                 .drop(1)
                 .collect {

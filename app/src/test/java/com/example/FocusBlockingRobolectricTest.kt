@@ -1351,4 +1351,117 @@ class FocusBlockingRobolectricTest {
         // Verify Quick Block selection remained completely untouched
         assertEquals(setOf("com.instagram.android"), app.repository.getQuickBlockStateSnapshot().selectedPackages)
     }
+
+    @Test(timeout = 15_000)
+    fun pomodoroSchedule_autoStartsAtScheduledTimeTransitionsInBackgroundAndSurvivesBackupRestore() = runBlocking {
+        val now = System.currentTimeMillis()
+        val profileId = app.repository.upsertProfile(
+            BlockProfileEntity(
+                name = "오전 집중",
+                packageNamesCsv = "com.google.android.youtube",
+                listMode = AppListMode.BLOCKLIST.name,
+                isEnabled = true,
+                daysOfWeekCsv = "1,2,3,4,5",
+                startHour = 23,
+                startMinute = 0,
+                endHour = 23,
+                endMinute = 5
+            )
+        )
+        val scheduleId = app.repository.upsertPomodoroSchedule(
+            com.example.data.local.PomodoroScheduleEntity(
+                label = "아침 공부",
+                hour = 9,
+                minute = 0,
+                daysOfWeekCsv = "",
+                focusMinutes = 30,
+                breakMinutes = 5,
+                totalCycles = 2,
+                selectedProfileId = profileId,
+                ruleName = "오전 집중",
+                isEnabled = true
+            )
+        )
+        val savedSchedule = app.repository.getPomodoroScheduleById(scheduleId)!!
+
+        // Verify next trigger computation & AlarmManager scheduling
+        val nextTrigger = com.example.service.PomodoroScheduleScheduler.computeNextTriggerMillis(savedSchedule, now)
+        assertTrue("Next trigger must be strictly in the future", nextTrigger > now)
+        val cal = java.util.Calendar.getInstance().apply { timeInMillis = nextTrigger }
+        assertEquals(9, cal.get(java.util.Calendar.HOUR_OF_DAY))
+        assertEquals(0, cal.get(java.util.Calendar.MINUTE))
+        org.junit.Assert.assertNotNull(com.example.service.PomodoroScheduleScheduler.scheduleAlarm(app, savedSchedule, now))
+
+        // Execute scheduled auto-start Pomodoro
+        val started = com.example.service.PomodoroScheduleScheduler.executeScheduledPomodoro(
+            app = app,
+            scheduleId = scheduleId,
+            nowMillis = now
+        )
+        assertTrue("Scheduled Pomodoro alarm must start automatically", started)
+
+        // One-shot schedule must automatically disable after firing
+        assertFalse(app.repository.getPomodoroScheduleById(scheduleId)!!.isEnabled)
+
+        // Active Pomodoro state must reflect scheduled rule, durations, and cycles
+        val activeState = app.repository.getPomodoroStateSnapshot()
+        assertTrue(activeState.isActive)
+        assertEquals("오전 집중", activeState.ruleName)
+        assertEquals(profileId, activeState.selectedProfileId)
+        assertEquals(30, activeState.focusMinutes)
+        assertEquals(5, activeState.breakMinutes)
+        assertEquals(2, activeState.totalCycles)
+        assertEquals(1, activeState.currentCycle)
+
+        // Enforcement during auto-started FOCUS phase must block YouTube
+        val blockedDuringFocus = service.evaluateAndEnforce("com.google.android.youtube")
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("Auto-started Pomodoro must enforce selected rule immediately", blockedDuringFocus)
+        service.overlayManager.dismiss()
+
+        // Background phase tick -> BREAK pauses blocking
+        val toBreak = com.example.service.PomodoroScheduleScheduler.handlePhaseTick(
+            app = app,
+            nowMillis = now + 30 * 60_000L
+        )
+        assertEquals(com.example.service.PomodoroTransitionKind.ENTERED_BREAK, toBreak)
+        val blockedDuringBreak = service.evaluateAndEnforce("com.google.android.youtube")
+        assertFalse("Background break transition must pause blocking", blockedDuringBreak)
+
+        // Background phase tick -> NEXT FOCUS resumes blocking on cycle 2
+        val toNextFocus = com.example.service.PomodoroScheduleScheduler.handlePhaseTick(
+            app = app,
+            nowMillis = now + 35 * 60_000L
+        )
+        assertEquals(com.example.service.PomodoroTransitionKind.ENTERED_NEXT_FOCUS, toNextFocus)
+        assertEquals(2, app.repository.getPomodoroStateSnapshot().currentCycle)
+
+        // Re-enable schedule and verify backup export/restore preserves it & remaps profile ID
+        app.repository.setPomodoroScheduleEnabled(scheduleId, true)
+        val (exportedJson, _) = com.example.service.FocusSettingsBackupManager.exportToJson(app.repository)
+        val preview = com.example.service.FocusSettingsBackupManager.parseBackupPreview(exportedJson)
+        assertEquals(1, preview.pomodoroSchedulesCount)
+
+        AppDatabase.resetForTesting()
+        app.getDatabasePath("focus_block.db").delete()
+        val restoredRepo = com.example.data.repository.FocusRepository(AppDatabase.getInstance(app).focusDao())
+
+        val restoredSummary = com.example.service.FocusSettingsBackupManager.restoreFromJsonAndReschedule(
+            context = app,
+            repository = restoredRepo,
+            jsonText = exportedJson
+        )
+        assertEquals(1, restoredSummary.pomodoroSchedulesCount)
+        val restoredProfile = restoredRepo.getAllProfiles().single()
+        val restoredSchedule = restoredRepo.getAllPomodoroSchedules().single()
+        assertEquals("아침 공부", restoredSchedule.label)
+        assertEquals(9, restoredSchedule.hour)
+        assertEquals(0, restoredSchedule.minute)
+        assertEquals(30, restoredSchedule.focusMinutes)
+        assertEquals(5, restoredSchedule.breakMinutes)
+        assertEquals(2, restoredSchedule.totalCycles)
+        assertEquals(restoredProfile.id, restoredSchedule.selectedProfileId)
+        assertEquals("오전 집중", restoredSchedule.ruleName)
+    }
 }
+

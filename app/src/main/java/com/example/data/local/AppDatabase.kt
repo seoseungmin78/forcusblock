@@ -23,9 +23,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ContextTriggerConfigEntity::class,
         EmergencyPassEntity::class,
         EarphoneTimerStateEntity::class,
-        AppLaunchRoutineEntity::class
+        AppLaunchRoutineEntity::class,
+        PomodoroScheduleEntity::class
     ],
-    version = 14,
+    version = 15,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -306,6 +307,30 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS pomodoro_schedules (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        label TEXT NOT NULL DEFAULT '',
+                        hour INTEGER NOT NULL DEFAULT 9,
+                        minute INTEGER NOT NULL DEFAULT 0,
+                        daysOfWeekCsv TEXT NOT NULL DEFAULT '',
+                        focusMinutes INTEGER NOT NULL DEFAULT 25,
+                        breakMinutes INTEGER NOT NULL DEFAULT 5,
+                        totalCycles INTEGER NOT NULL DEFAULT 4,
+                        selectedProfileId INTEGER NOT NULL DEFAULT -1,
+                        ruleName TEXT NOT NULL DEFAULT '',
+                        isEnabled INTEGER NOT NULL DEFAULT 1,
+                        lastTriggeredAtMillis INTEGER NOT NULL DEFAULT 0,
+                        createdAt INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -326,7 +351,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_10_11,
                         MIGRATION_11_12,
                         MIGRATION_12_13,
-                        MIGRATION_13_14
+                        MIGRATION_13_14,
+                        MIGRATION_14_15
                     )
                     .fallbackToDestructiveMigrationOnDowngrade(true)
                     .build()

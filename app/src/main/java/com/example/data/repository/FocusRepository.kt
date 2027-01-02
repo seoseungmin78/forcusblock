@@ -13,6 +13,7 @@ import com.example.data.local.EmergencyPassEntity
 import com.example.data.local.FocusDao
 import com.example.data.local.GlobalAllowlistEntity
 import com.example.data.local.HomeFolderEntity
+import com.example.data.local.PomodoroScheduleEntity
 import com.example.data.local.PomodoroStateEntity
 import com.example.data.local.QuickBlockStateEntity
 import com.example.data.local.StrictModeEntity
@@ -64,6 +65,8 @@ class FocusRepository(private val dao: FocusDao) {
         dao.observeEarphoneTimerState().map { it ?: EarphoneTimerStateEntity() }
 
     val appLaunchRoutines: Flow<List<AppLaunchRoutineEntity>> = dao.observeAppLaunchRoutines()
+
+    val pomodoroSchedules: Flow<List<PomodoroScheduleEntity>> = dao.observePomodoroSchedules()
 
     fun observeLastSevenDaysEvents(): Flow<List<BlockEventEntity>> {
         val cal = Calendar.getInstance().apply {
@@ -368,6 +371,30 @@ class FocusRepository(private val dao: FocusDao) {
         dao.deleteAppLaunchRoutineById(id)
     }
 
+    suspend fun getAllPomodoroSchedules(): List<PomodoroScheduleEntity> =
+        dao.getAllPomodoroSchedules()
+
+    suspend fun getEnabledPomodoroSchedules(): List<PomodoroScheduleEntity> =
+        dao.getEnabledPomodoroSchedules()
+
+    suspend fun getPomodoroScheduleById(id: Long): PomodoroScheduleEntity? =
+        dao.getPomodoroScheduleById(id)
+
+    suspend fun upsertPomodoroSchedule(schedule: PomodoroScheduleEntity): Long =
+        dao.upsertPomodoroSchedule(schedule)
+
+    suspend fun setPomodoroScheduleEnabled(id: Long, enabled: Boolean) {
+        dao.setPomodoroScheduleEnabled(id, enabled)
+    }
+
+    suspend fun markPomodoroScheduleTriggered(id: Long, timestamp: Long) {
+        dao.markPomodoroScheduleTriggered(id, timestamp)
+    }
+
+    suspend fun deletePomodoroSchedule(id: Long) {
+        dao.deletePomodoroScheduleById(id)
+    }
+
     suspend fun restoreAllFromBackup(
         quickBlock: QuickBlockStateEntity,
         globalAllowlist: GlobalAllowlistEntity,
@@ -380,14 +407,19 @@ class FocusRepository(private val dao: FocusDao) {
         contextTriggerConfig: ContextTriggerConfigEntity? = null,
         earphoneTimerState: EarphoneTimerStateEntity? = null,
         emergencyPassEligiblePackagesCsv: String? = null,
-        appLaunchRoutines: List<AppLaunchRoutineEntity>? = null
+        appLaunchRoutines: List<AppLaunchRoutineEntity>? = null,
+        pomodoroSchedules: List<PomodoroScheduleEntity>? = null
     ) {
         dao.saveQuickBlockState(quickBlock.copy(id = 1))
         dao.saveGlobalAllowlist(globalAllowlist.copy(id = 1, defaultsInitialized = true))
 
         dao.clearAllProfiles()
+        val restoredProfileIdsByName = HashMap<String, Long>()
         for (profile in profiles) {
-            dao.upsertProfile(profile.copy(id = 0))
+            val newId = dao.upsertProfile(profile.copy(id = 0))
+            if (profile.name.isNotBlank()) {
+                restoredProfileIdsByName[profile.name.trim()] = newId
+            }
         }
 
         dao.saveWebsiteGuardConfig(websiteGuardConfig.copy(id = 1))
@@ -431,6 +463,23 @@ class FocusRepository(private val dao: FocusDao) {
             dao.clearAllAppLaunchRoutines()
             for (routine in appLaunchRoutines) {
                 dao.upsertAppLaunchRoutine(routine.copy(id = 0))
+            }
+        }
+
+        if (pomodoroSchedules != null) {
+            dao.clearAllPomodoroSchedules()
+            for (schedule in pomodoroSchedules) {
+                val remappedProfileId = if (schedule.ruleName.isNotBlank()) {
+                    restoredProfileIdsByName[schedule.ruleName.trim()] ?: -1L
+                } else {
+                    -1L
+                }
+                dao.upsertPomodoroSchedule(
+                    schedule.copy(
+                        id = 0,
+                        selectedProfileId = remappedProfileId
+                    )
+                )
             }
         }
     }

@@ -131,6 +131,9 @@ fun HomeScreen(
     onSelectLanguage: (AppLanguage) -> Unit = {},
     onStartPomodoro: (Int, Int, Int, Long) -> Unit = { _, _, _, _ -> },
     onStopPomodoro: () -> Unit = {},
+    onSavePomodoroSchedule: (com.example.data.local.PomodoroScheduleEntity) -> Unit = {},
+    onTogglePomodoroSchedule: (com.example.data.local.PomodoroScheduleEntity, Boolean) -> Unit = { _, _ -> },
+    onDeletePomodoroSchedule: (com.example.data.local.PomodoroScheduleEntity) -> Unit = {},
     onActivateEmergencyPass: (String, String, Int) -> Unit = { _, _, _ -> },
     onUpdateEmergencyPassEligiblePackages: (Set<String>) -> Unit = {},
     onRequestAddQuickTile: () -> Unit = {},
@@ -346,7 +349,10 @@ fun HomeScreen(
                 PomodoroRoutineCard(
                     uiState = uiState,
                     onStartPomodoro = onStartPomodoro,
-                    onStopPomodoro = onStopPomodoro
+                    onStopPomodoro = onStopPomodoro,
+                    onSavePomodoroSchedule = onSavePomodoroSchedule,
+                    onTogglePomodoroSchedule = onTogglePomodoroSchedule,
+                    onDeletePomodoroSchedule = onDeletePomodoroSchedule
                 )
             }
 
