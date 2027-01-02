@@ -924,10 +924,12 @@ class FocusBlockingRobolectricTest {
                 id = 1,
                 themeMode = com.example.data.local.AppThemeMode.DARK.name,
                 colorTheme = com.example.data.local.AppColorTheme.EMERALD.name,
+                lightColorTheme = com.example.data.local.AppColorTheme.VIOLET.name,
                 focusHomeTheme = com.example.data.local.FocusHomeTheme.AURORA.name,
                 homeBackgroundMode = com.example.data.local.HomeBackgroundMode.PRESET_COLOR.name,
                 customHomeColorHex = "#1D1336",
-                homeBackgroundDimAlpha = 0.45f
+                homeBackgroundDimAlpha = 0.45f,
+                appLanguage = com.example.data.local.AppLanguage.ENGLISH.name
             )
         )
 
@@ -963,9 +965,13 @@ class FocusBlockingRobolectricTest {
 
         val restoredPrefs = freshRepo.getAppPreferencesSnapshot()
         assertEquals(com.example.data.local.AppColorTheme.EMERALD.name, restoredPrefs.colorTheme)
+        assertEquals(com.example.data.local.AppColorTheme.VIOLET.name, restoredPrefs.lightColorTheme)
+        assertEquals(com.example.data.local.AppColorTheme.VIOLET, restoredPrefs.resolvedColorTheme(darkTheme = false))
+        assertEquals(com.example.data.local.AppColorTheme.EMERALD, restoredPrefs.resolvedColorTheme(darkTheme = true))
         assertEquals(com.example.data.local.HomeBackgroundMode.PRESET_COLOR.name, restoredPrefs.homeBackgroundMode)
         assertEquals("#1D1336", restoredPrefs.customHomeColorHex)
         assertEquals(0.45f, restoredPrefs.homeBackgroundDimAlpha, 0.01f)
+        assertEquals(com.example.data.local.AppLanguage.ENGLISH, restoredPrefs.parsedLanguage)
 
         val restoredRoutines = freshRepo.getAllAppLaunchRoutines()
         assertEquals(1, restoredRoutines.size)

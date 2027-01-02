@@ -51,7 +51,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -60,6 +59,10 @@ import com.example.service.FocusRuleEvaluator
 import com.example.ui.components.CountdownArcGauge
 import com.example.ui.components.DurationWheelTimePicker
 import com.example.ui.components.EmergencyPassCard
+import com.example.ui.i18n.formatDurationLocalized
+import com.example.ui.i18n.isEnglishUi
+import com.example.ui.i18n.lStr
+import com.example.ui.i18n.tr
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalFocusChromePalette
 import com.example.ui.theme.StrictAmber
@@ -82,12 +85,13 @@ fun StrictModeScreen(
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val options = remember {
+    val isEn = isEnglishUi()
+    val options = remember(isEn) {
         listOf(
-            StrictDurationOption("1시간", 1),
-            StrictDurationOption("3시간", 3),
-            StrictDurationOption("오늘 자정", 0),
-            StrictDurationOption("24시간", 24)
+            StrictDurationOption(if (isEn) "1h" else "1시간", 1),
+            StrictDurationOption(if (isEn) "3h" else "3시간", 3),
+            StrictDurationOption(if (isEn) "Midnight" else "오늘 자정", 0),
+            StrictDurationOption(if (isEn) "24h" else "24시간", 24)
         )
     }
 
@@ -125,25 +129,16 @@ fun StrictModeScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = "뒤로 가기"
+                                contentDescription = tr("뒤로 가기", "Back")
                             )
                         }
                     }
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.strict_title),
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = stringResource(R.string.strict_subtitle),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Text(
+                        text = lStr(R.string.strict_title),
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
 
@@ -208,9 +203,9 @@ fun StrictModeScreen(
                                     )
                                     Text(
                                         text = if (isLocked) {
-                                            stringResource(R.string.strict_active_label)
+                                            lStr(R.string.strict_active_label)
                                         } else {
-                                            stringResource(R.string.strict_inactive_label)
+                                            lStr(R.string.strict_inactive_label)
                                         },
                                         style = MaterialTheme.typography.labelLarge,
                                         color = if (isLocked) StrictAmberLight else Color.White
@@ -237,47 +232,36 @@ fun StrictModeScreen(
                                             color = Color.White
                                         )
                                         Text(
-                                            text = "잠금 해제까지",
+                                            text = tr("잠금 해제까지", "Until unlock"),
                                             style = MaterialTheme.typography.labelMedium,
                                             color = StrictAmberLight
                                         )
                                     }
                                 }
                                 Text(
-                                    text = "타이머가 만료될 때까지 설정 변경과 중도 해제가 안전하게 잠겨 있습니다.",
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    text = tr("만료 전까지 규칙 변경이 잠겨 있습니다", "Rule changes are locked until timer ends"),
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = Color.White.copy(alpha = 0.8f),
                                     textAlign = androidx.compose.ui.text.style.TextAlign.Center
                                 )
                             } else {
-                                Spacer(modifier = Modifier.height(72.dp))
-                                Text(
-                                    text = "의지력이 흔들릴 때 스스로를 지켜주는 잠금 장치",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.SemiBold,
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                                )
-                                Text(
-                                    text = "엄격 모드를 켜면 지정한 시간이 끝날 때까지 차단 규칙을 끄거나 삭제할 수 없습니다.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color.White.copy(alpha = 0.75f),
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                                )
+                                Spacer(modifier = Modifier.height(64.dp))
                             }
                         }
                     }
                 }
             }
 
-            // 1-Time Emergency Temporary Unlock Pass (safe escape hatch for bank/auth during Strict Mode)
-            item {
-                EmergencyPassCard(
-                    uiState = uiState,
-                    appsProvider = appsProvider,
-                    onActivateEmergencyPass = onActivateEmergencyPass,
-                    onUpdateEligiblePackages = onUpdateEmergencyPassEligiblePackages
-                )
+            // Show Emergency Pass Card here only while Strict Mode is actively locked
+            if (isLocked) {
+                item {
+                    EmergencyPassCard(
+                        uiState = uiState,
+                        appsProvider = appsProvider,
+                        onActivateEmergencyPass = onActivateEmergencyPass,
+                        onUpdateEligiblePackages = onUpdateEmergencyPassEligiblePackages
+                    )
+                }
             }
 
             // Protection Rules Card
@@ -302,26 +286,26 @@ fun StrictModeScreen(
                                 tint = MaterialTheme.colorScheme.tertiary
                             )
                             Text(
-                                text = "잠금 보호 항목",
+                                text = tr("잠금 보호 항목", "Protected Rules"),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
 
                         StrictRuleSwitchRow(
-                            title = stringResource(R.string.strict_opt_lock_profiles),
+                            title = lStr(R.string.strict_opt_lock_profiles),
                             checked = if (isLocked) uiState.strictMode.lockProfiles else lockProfiles,
                             enabled = !isLocked,
                             onCheckedChange = { lockProfiles = it }
                         )
                         StrictRuleSwitchRow(
-                            title = stringResource(R.string.strict_opt_lock_quick),
+                            title = lStr(R.string.strict_opt_lock_quick),
                             checked = if (isLocked) uiState.strictMode.lockQuickBlock else lockQuickBlock,
                             enabled = !isLocked,
                             onCheckedChange = { lockQuickBlock = it }
                         )
                         StrictRuleSwitchRow(
-                            title = stringResource(R.string.strict_opt_mindful_pause),
+                            title = lStr(R.string.strict_opt_mindful_pause),
                             checked = if (isLocked) uiState.strictMode.enforceMindfulPause else enforceMindfulPause,
                             enabled = !isLocked,
                             onCheckedChange = { enforceMindfulPause = it }
@@ -349,15 +333,15 @@ fun StrictModeScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "잠금 유지 시간",
+                                    text = tr("잠금 유지 시간", "Lock Duration"),
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
                                     text = if (selectedOptionIndex == 2) {
-                                        "오늘 자정까지"
+                                        tr("오늘 자정까지", "Until midnight")
                                     } else {
-                                        FocusRuleEvaluator.formatKoreanDuration(customDurationMinutes * 60_000L)
+                                        formatDurationLocalized(customDurationMinutes * 60_000L, isEn)
                                     },
                                     style = MaterialTheme.typography.titleSmall.copy(
                                         fontFamily = JetBrainsMonoFamily,
@@ -433,7 +417,7 @@ fun StrictModeScreen(
                                 Icon(Icons.Rounded.Lock, contentDescription = null)
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = stringResource(R.string.strict_activate_btn),
+                                    text = lStr(R.string.strict_activate_btn),
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -457,8 +441,8 @@ fun StrictModeScreen(
                     tint = MaterialTheme.colorScheme.tertiary
                 )
             },
-            title = { Text(stringResource(R.string.strict_confirm_title)) },
-            text = { Text(stringResource(R.string.strict_confirm_body)) },
+            title = { Text(lStr(R.string.strict_confirm_title)) },
+            text = { Text(lStr(R.string.strict_confirm_body)) },
             confirmButton = {
                 Button(
                     onClick = {
@@ -481,12 +465,12 @@ fun StrictModeScreen(
                     ),
                     modifier = Modifier.testTag("strict_confirm_dialog_button")
                 ) {
-                    Text(stringResource(R.string.strict_confirm_positive))
+                    Text(lStr(R.string.strict_confirm_positive))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showConfirmDialog = false }) {
-                    Text(stringResource(R.string.profile_cancel))
+                    Text(lStr(R.string.profile_cancel))
                 }
             }
         )

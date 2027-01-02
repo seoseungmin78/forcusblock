@@ -60,6 +60,8 @@ import com.example.data.repository.InstalledAppsProvider
 import com.example.service.AppRoutineScheduler
 import com.example.service.EarphoneAlarmDecisionEngine
 import com.example.ui.components.AppIconView
+import com.example.ui.i18n.ProvideAppLanguage
+import com.example.ui.i18n.tr
 import com.example.ui.theme.FocusBlockTheme
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalFocusChromePalette
@@ -121,20 +123,23 @@ class RoutineLaunchActivity : ComponentActivity() {
             val prefs by app.repository.appPreferences.collectAsStateWithLifecycle(
                 initialValue = AppPreferencesEntity()
             )
-            FocusBlockTheme(
-                darkTheme = resolveDarkTheme(prefs.parsedThemeMode),
-                colorTheme = prefs.parsedColorTheme
-            ) {
-                RoutineLaunchOverlayScreen(
-                    routineLabel = routineLabel.ifBlank { "${targetAppName} 자동 실행" },
-                    targetPackageName = targetPackageName,
-                    targetAppName = targetAppName,
-                    scheduledTimeText = EarphoneAlarmDecisionEngine.formatFullKoreanTime(hour, minute),
-                    statusMessage = statusMessage,
-                    appsProvider = app.appsProvider,
-                    onLaunchNow = { attemptUnlockAndLaunch() },
-                    onDismiss = { finish() }
-                )
+            val isDark = resolveDarkTheme(prefs.parsedThemeMode)
+            ProvideAppLanguage(language = prefs.parsedLanguage) {
+                FocusBlockTheme(
+                    darkTheme = isDark,
+                    colorTheme = prefs.resolvedColorTheme(isDark)
+                ) {
+                    RoutineLaunchOverlayScreen(
+                        routineLabel = routineLabel.ifBlank { targetAppName },
+                        targetPackageName = targetPackageName,
+                        targetAppName = targetAppName,
+                        scheduledTimeText = EarphoneAlarmDecisionEngine.formatFullKoreanTime(hour, minute),
+                        statusMessage = statusMessage,
+                        appsProvider = app.appsProvider,
+                        onLaunchNow = { attemptUnlockAndLaunch() },
+                        onDismiss = { finish() }
+                    )
+                }
             }
         }
 
@@ -386,7 +391,7 @@ private fun RoutineLaunchOverlayScreen(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "${targetAppName} 지금 실행",
+                    text = tr("${targetAppName} 지금 실행", "Open $targetAppName"),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
@@ -408,7 +413,7 @@ private fun RoutineLaunchOverlayScreen(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "닫기",
+                    text = tr("닫기", "Close"),
                     color = Color.White,
                     fontWeight = FontWeight.SemiBold
                 )

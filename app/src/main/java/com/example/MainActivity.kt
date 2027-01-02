@@ -12,6 +12,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -83,6 +84,8 @@ import com.example.ui.screens.InsightsScreen
 import com.example.ui.screens.SchedulesScreen
 import com.example.ui.screens.StrictModeScreen
 import com.example.ui.screens.WebsitesScreen
+import com.example.ui.i18n.ProvideAppLanguage
+import com.example.ui.i18n.lStr
 import com.example.ui.theme.FocusBlockTheme
 import com.example.ui.theme.LocalFocusChromePalette
 import com.example.ui.theme.resolveDarkTheme
@@ -114,12 +117,15 @@ class MainActivity : ComponentActivity() {
             val viewModel: FocusViewModel = viewModel()
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val prefs = uiState.appPreferences
-            FocusBlockTheme(
-                darkTheme = resolveDarkTheme(prefs.parsedThemeMode),
-                colorTheme = prefs.parsedColorTheme,
-                focusHomeTheme = prefs.parsedFocusHomeTheme
-            ) {
-                FocusBlockAppShell(viewModel = viewModel)
+            val isDark = resolveDarkTheme(prefs.parsedThemeMode)
+            ProvideAppLanguage(language = prefs.parsedLanguage) {
+                FocusBlockTheme(
+                    darkTheme = isDark,
+                    colorTheme = prefs.resolvedColorTheme(isDark),
+                    focusHomeTheme = prefs.parsedFocusHomeTheme
+                ) {
+                    FocusBlockAppShell(viewModel = viewModel)
+                }
             }
         }
     }
@@ -151,10 +157,21 @@ private fun FocusBlockAppShell(
         }
     }
 
+    val isImportingWallpaper by viewModel.isImportingWallpaper.collectAsStateWithLifecycle()
+    val wallpaperErrorMessage by viewModel.wallpaperErrorMessage.collectAsStateWithLifecycle()
+
     val vpnPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
         viewModel.onVpnConsentResult(result.resultCode == Activity.RESULT_OK)
+    }
+
+    val homeWallpaperPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.setHomeWallpaperImage(uri)
+        }
     }
 
     // Refresh live Accessibility / UsageStats / Overlay / VPN status & check app update on foreground resume
@@ -371,18 +388,6 @@ private fun FocusBlockAppShell(
         }
     }
 
-    val previewShield = {
-        val intent = Intent(context, BlockShieldActivity::class.java).apply {
-            putExtra(BlockShieldActivity.EXTRA_APP_NAME, "SNS 앱")
-            putExtra(BlockShieldActivity.EXTRA_RULE_NAME, "빠른 차단 미리보기")
-            putExtra(BlockShieldActivity.EXTRA_DETAIL_TEXT, "집중 타이머가 끝나면 자동으로 차단이 해제됩니다")
-            putExtra(BlockShieldActivity.EXTRA_REMAINING_MILLIS, 25 * 60_000L)
-            putExtra(BlockShieldActivity.EXTRA_MINDFUL_PAUSE, false)
-            putExtra(BlockShieldActivity.EXTRA_IS_PREVIEW, true)
-        }
-        context.startActivity(intent)
-    }
-
     val navigateTo: (String) -> Unit = { route ->
         navController.navigate(route) {
             popUpTo(navController.graph.findStartDestination().id) {
@@ -445,12 +450,22 @@ private fun FocusBlockAppShell(
     if (showThemeSheet) {
         AppThemeSheet(
             preferences = uiState.appPreferences,
+            isImportingWallpaper = isImportingWallpaper,
+            wallpaperErrorMessage = wallpaperErrorMessage,
+            onSelectLanguage = viewModel::updateAppLanguage,
             onSelectThemeMode = viewModel::updateAppThemeMode,
-            onSelectColorTheme = viewModel::updateAppColorTheme,
+            onSelectDarkColorTheme = viewModel::updateAppColorTheme,
+            onSelectLightColorTheme = viewModel::updateLightAppColorTheme,
+            onApplyColorThemeToBoth = viewModel::applyColorThemeToBothModes,
             onSetHomeBackgroundFollowAppTheme = viewModel::setHomeBackgroundFollowAppTheme,
             onSelectFocusHomeTheme = viewModel::updateFocusHomeTheme,
             onSelectHomeCustomColor = viewModel::updateHomeCustomColor,
-            onPickHomeWallpaperImage = viewModel::setHomeWallpaperImage,
+            onLaunchPhotoPicker = {
+                homeWallpaperPickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            },
+            onActivateSavedWallpaperImage = viewModel::activateSavedWallpaperImage,
             onClearHomeWallpaperImage = viewModel::clearHomeWallpaperImage,
             onUpdateHomeDimAlpha = viewModel::updateHomeBackgroundDimAlpha,
             onDismiss = { showThemeSheet = false },
@@ -486,12 +501,12 @@ private fun FocusBlockAppShell(
                                     icon = {
                                         Icon(
                                             imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                            contentDescription = stringResource(dest.labelRes)
+                                            contentDescription = lStr(dest.labelRes)
                                         )
                                     },
                                     label = {
                                         Text(
-                                            text = stringResource(dest.labelRes),
+                                            text = lStr(dest.labelRes),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -530,10 +545,10 @@ private fun FocusBlockAppShell(
                                 icon = {
                                     Icon(
                                         imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = stringResource(dest.labelRes)
+                                        contentDescription = lStr(dest.labelRes)
                                     )
                                 },
-                                label = { Text(stringResource(dest.labelRes)) },
+                                label = { Text(lStr(dest.labelRes)) },
                                 colors = NavigationRailItemDefaults.colors(
                                     selectedIconColor = chrome.navSelectedIcon,
                                     selectedTextColor = chrome.navSelectedText,
@@ -601,6 +616,7 @@ private fun FocusBlockAppShell(
                                     themeSheetFocusHomeFirst = false
                                     showThemeSheet = true
                                 },
+                                onSelectLanguage = viewModel::updateAppLanguage,
                                 onStartPomodoro = viewModel::startPomodoro,
                                 onStopPomodoro = viewModel::stopPomodoro,
                                 onActivateEmergencyPass = viewModel::activateEmergencyPass,
@@ -727,7 +743,6 @@ private fun FocusBlockAppShell(
                                 appsProvider = viewModel.appsProvider,
                                 onRefreshUsage = viewModel::refreshSystemStatusAndUsage,
                                 onOpenUsageAccessSettings = openUsageAccessSettings,
-                                onPreviewShield = previewShield,
                                 appUpdateState = appUpdateState,
                                 onSaveUpdateMetadataUrl = viewModel::saveUpdateMetadataUrl,
                                 onCheckAppUpdateNow = viewModel::checkForAppUpdateManually,

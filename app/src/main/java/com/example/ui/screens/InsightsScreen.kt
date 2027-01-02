@@ -23,7 +23,6 @@ import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -31,7 +30,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,16 +38,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.repository.InstalledAppsProvider
-import com.example.service.FocusRuleEvaluator
 import com.example.ui.components.AppIconView
 import com.example.ui.components.AppUpdateCard
 import com.example.ui.components.WeeklyBlocksBarChart
+import com.example.ui.i18n.formatDurationLocalized
+import com.example.ui.i18n.isEnglishUi
+import com.example.ui.i18n.lStr
+import com.example.ui.i18n.tr
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.viewmodel.FocusUiState
 import com.example.update.AppUpdateUiState
@@ -63,7 +63,6 @@ fun InsightsScreen(
     appsProvider: InstalledAppsProvider,
     onRefreshUsage: () -> Unit,
     onOpenUsageAccessSettings: () -> Unit,
-    onPreviewShield: () -> Unit,
     appUpdateState: AppUpdateUiState = AppUpdateUiState(),
     onSaveUpdateMetadataUrl: (String) -> Unit = {},
     onCheckAppUpdateNow: () -> Unit = {},
@@ -73,7 +72,10 @@ fun InsightsScreen(
     onOpenUnknownSourcesSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val timeFormatter = remember { SimpleDateFormat("MM/dd HH:mm", Locale.KOREA) }
+    val isEn = isEnglishUi()
+    val timeFormatter = remember(isEn) {
+        SimpleDateFormat("MM/dd HH:mm", if (isEn) Locale.US else Locale.KOREA)
+    }
     val topUsage = remember(uiState.todayUsageList) { uiState.todayUsageList.take(8) }
     val maxUsageMs = remember(topUsage) {
         (topUsage.maxOfOrNull { it.foregroundMillis } ?: 1L).coerceAtLeast(1L)
@@ -91,41 +93,11 @@ fun InsightsScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.insights_title),
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = stringResource(R.string.insights_subtitle),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = onPreviewShield,
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        modifier = Modifier.testTag("insights_preview_shield_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Visibility,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(R.string.insights_preview_shield),
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
-                }
+                Text(
+                    text = lStr(R.string.insights_title),
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold
+                )
             }
 
             // Real Screen Time Breakdown Card (UsageStatsManager)
@@ -155,7 +127,7 @@ fun InsightsScreen(
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                                 Text(
-                                    text = stringResource(R.string.insights_screen_time_title),
+                                    text = lStr(R.string.insights_screen_time_title),
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -165,7 +137,7 @@ fun InsightsScreen(
                                     onClick = onRefreshUsage,
                                     modifier = Modifier.testTag("insights_refresh_usage_button")
                                 ) {
-                                    Icon(Icons.Rounded.Refresh, contentDescription = "새로고침")
+                                    Icon(Icons.Rounded.Refresh, contentDescription = tr("새로고침", "Refresh"))
                                 }
                             }
                         }
@@ -181,12 +153,12 @@ fun InsightsScreen(
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Text(
-                                        text = stringResource(R.string.insights_usage_empty_title),
+                                        text = lStr(R.string.insights_usage_empty_title),
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = stringResource(R.string.insights_usage_empty_desc),
+                                        text = lStr(R.string.insights_usage_empty_desc),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -195,7 +167,7 @@ fun InsightsScreen(
                                         shape = RoundedCornerShape(12.dp),
                                         modifier = Modifier.testTag("insights_grant_usage_button")
                                     ) {
-                                        Text(stringResource(R.string.perm_action_enable))
+                                        Text(lStr(R.string.perm_action_enable))
                                     }
                                 }
                             }
@@ -210,7 +182,7 @@ fun InsightsScreen(
                             }
                         } else if (topUsage.isEmpty()) {
                             Text(
-                                text = "오늘 기록된 앱 사용 시간이 아직 충분하지 않습니다.",
+                                text = tr("오늘 기록된 사용 시간이 없습니다.", "No screen time recorded today."),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -220,7 +192,7 @@ fun InsightsScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Text(
-                                    text = FocusRuleEvaluator.formatKoreanDuration(uiState.totalTodayScreenTimeMillis),
+                                    text = formatDurationLocalized(uiState.totalTodayScreenTimeMillis, isEn),
                                     style = MaterialTheme.typography.displaySmall.copy(
                                         fontFamily = JetBrainsMonoFamily,
                                         fontWeight = FontWeight.Bold
@@ -228,7 +200,7 @@ fun InsightsScreen(
                                     color = MaterialTheme.colorScheme.primary
                                 )
                                 Text(
-                                    text = "오늘 누적",
+                                    text = tr("오늘 누적", "Today"),
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(bottom = 6.dp)
@@ -266,7 +238,7 @@ fun InsightsScreen(
                                                     modifier = Modifier.weight(1f)
                                                 )
                                                 Text(
-                                                    text = FocusRuleEvaluator.formatKoreanDuration(entry.foregroundMillis),
+                                                    text = formatDurationLocalized(entry.foregroundMillis, isEn),
                                                     style = MaterialTheme.typography.labelMedium.copy(
                                                         fontFamily = JetBrainsMonoFamily,
                                                         fontWeight = FontWeight.SemiBold
@@ -320,7 +292,7 @@ fun InsightsScreen(
                                 tint = MaterialTheme.colorScheme.secondary
                             )
                             Text(
-                                text = stringResource(R.string.insights_weekly_blocks_title),
+                                text = lStr(R.string.insights_weekly_blocks_title),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -343,7 +315,7 @@ fun InsightsScreen(
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
-                        text = stringResource(R.string.insights_recent_log_title),
+                        text = lStr(R.string.insights_recent_log_title),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -358,7 +330,7 @@ fun InsightsScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = stringResource(R.string.insights_recent_log_empty),
+                            text = lStr(R.string.insights_recent_log_empty),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(20.dp)
@@ -390,7 +362,7 @@ fun InsightsScreen(
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = "차단 규칙 · ${event.ruleName}",
+                                    text = tr("규칙 · ${event.ruleName}", "Rule · ${event.ruleName}"),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.secondary
                                 )

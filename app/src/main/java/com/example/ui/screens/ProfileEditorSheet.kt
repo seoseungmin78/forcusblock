@@ -472,31 +472,38 @@ fun ProfileEditorSheet(
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             dayPairs.forEach { (dayNum, dayText) ->
                                 val isOn = dayNum in activeDays
                                 Box(
                                     modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .size(40.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (isOn) MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.surface
-                                        )
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .clip(RoundedCornerShape(14.dp))
                                         .clickable {
                                             activeDays = if (isOn) activeDays - dayNum else activeDays + dayNum
                                         },
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Text(
-                                        text = dayText,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = if (isOn) MaterialTheme.colorScheme.onPrimary
-                                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        fontWeight = FontWeight.Bold
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (isOn) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.surface
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = dayText,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = if (isOn) MaterialTheme.colorScheme.onPrimary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
                                 }
                             }
                         }

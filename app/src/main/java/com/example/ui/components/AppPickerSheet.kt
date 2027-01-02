@@ -90,9 +90,7 @@ fun AppPickerSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var selected by remember(initialSelection) { mutableStateOf(initialSelection) }
     var searchQuery by remember { mutableStateOf("") }
-    var showSystemApps by remember(mode) {
-        mutableStateOf(mode == AppPickerMode.GLOBAL_EXCEPTIONS)
-    }
+    var showSystemApps by remember(mode) { mutableStateOf(true) }
     var showSelectedOnly by remember { mutableStateOf(false) }
 
     // Freeze the initial-selection sort anchor while the user toggles items so unchecking an app
@@ -258,12 +256,23 @@ fun AppPickerSheet(
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item {
                     FilterChip(
+                        selected = !showSelectedOnly && showSystemApps,
+                        onClick = {
+                            showSelectedOnly = false
+                            showSystemApps = true
+                        },
+                        label = { Text("전체 앱 (${installedApps.size})") },
+                        modifier = Modifier.testTag("app_picker_filter_system")
+                    )
+                }
+                item {
+                    FilterChip(
                         selected = !showSelectedOnly && !showSystemApps,
                         onClick = {
                             showSelectedOnly = false
                             showSystemApps = false
                         },
-                        label = { Text("설치된 앱") },
+                        label = { Text("다운로드 앱") },
                         modifier = Modifier.testTag("app_picker_filter_installed")
                     )
                 }
@@ -273,17 +282,6 @@ fun AppPickerSheet(
                         onClick = { showSelectedOnly = !showSelectedOnly },
                         label = { Text("선택됨 (${selected.size})") },
                         modifier = Modifier.testTag("app_picker_filter_selected")
-                    )
-                }
-                item {
-                    FilterChip(
-                        selected = !showSelectedOnly && showSystemApps,
-                        onClick = {
-                            showSelectedOnly = false
-                            showSystemApps = true
-                        },
-                        label = { Text("시스템 앱 포함") },
-                        modifier = Modifier.testTag("app_picker_filter_system")
                     )
                 }
             }

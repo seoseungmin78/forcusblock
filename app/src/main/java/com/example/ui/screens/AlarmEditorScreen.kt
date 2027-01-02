@@ -11,12 +11,16 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,6 +30,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
@@ -73,11 +79,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -100,7 +110,7 @@ import kotlin.math.roundToInt
 /**
  * Standard Android / Galaxy Clock-style full-screen Earphone Alarm Editor.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AlarmEditorScreen(
     existingAlarm: EarphoneAlarmEntity?,
@@ -109,6 +119,11 @@ fun AlarmEditorScreen(
     onDelete: ((EarphoneAlarmEntity) -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val isImeVisible = WindowInsets.isImeVisible
+    var isLabelFocused by remember { mutableStateOf(false) }
+    var wasImeVisible by remember { mutableStateOf(false) }
     val previewPlayer = remember(context) { EarphoneAlarmPreviewPlayer(context) }
 
     var hour by rememberSaveable { mutableIntStateOf(existingAlarm?.hour ?: 7) }
@@ -159,9 +174,21 @@ fun AlarmEditorScreen(
         onDispose { previewPlayer.stopAll() }
     }
 
+    LaunchedEffect(isImeVisible) {
+        if (wasImeVisible && !isImeVisible && isLabelFocused) {
+            focusManager.clearFocus(force = true)
+        }
+        wasImeVisible = isImeVisible
+    }
+
     BackHandler {
-        previewPlayer.stopAll()
-        onBack()
+        if (isImeVisible || isLabelFocused) {
+            keyboardController?.hide()
+            focusManager.clearFocus(force = true)
+        } else {
+            previewPlayer.stopAll()
+            onBack()
+        }
     }
 
     // Zero-permission SAF song picker (Play Policy compliant; supports MP3, M4A, WAV, FLAC, OGG)
@@ -300,9 +327,17 @@ fun AlarmEditorScreen(
                                 onValueChange = { label = it },
                                 placeholder = { Text("예: 지하철 환승 알람, 도서관 집중 끝") },
                                 singleLine = true,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                keyboardActions = KeyboardActions(
+                                    onDone = {
+                                        keyboardController?.hide()
+                                        focusManager.clearFocus(force = true)
+                                    }
+                                ),
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .onFocusChanged { isLabelFocused = it.isFocused }
                                     .testTag("alarm_editor_label_input")
                             )
                         }
@@ -903,23 +938,15 @@ private fun ClockTimePickerHeroCard(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     dayItems.forEach { (dayNum, dayLabel) ->
                         val selected = dayNum in repeatDays
                         Box(
                             modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (selected) MintAccent else Color.White.copy(alpha = 0.09f)
-                                )
-                                .border(
-                                    width = 1.dp,
-                                    color = if (selected) MintAccent else Color.White.copy(alpha = 0.16f),
-                                    shape = CircleShape
-                                )
+                                .weight(1f)
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(14.dp))
                                 .clickable {
                                     onRepeatDaysChange(
                                         if (selected) repeatDays - dayNum else repeatDays + dayNum
@@ -928,12 +955,27 @@ private fun ClockTimePickerHeroCard(
                                 .testTag("alarm_day_$dayNum"),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = dayLabel,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = if (selected) Color(0xFF061533) else Color.White
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (selected) MintAccent else Color.White.copy(alpha = 0.09f)
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (selected) MintAccent else Color.White.copy(alpha = 0.16f),
+                                        shape = CircleShape
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = dayLabel,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (selected) Color(0xFF061533) else Color.White
+                                )
+                            }
                         }
                     }
                 }

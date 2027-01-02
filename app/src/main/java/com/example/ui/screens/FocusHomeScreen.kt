@@ -31,6 +31,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -82,6 +84,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -100,6 +103,9 @@ import com.example.ui.components.AppPickerMode
 import com.example.ui.components.AppPickerSheet
 import com.example.ui.components.BlockedAppsFolderTileView
 import com.example.ui.components.ExpandedBlockedAppsFolderDialog
+import com.example.ui.i18n.localizedName
+import com.example.ui.i18n.localizedShortName
+import com.example.ui.i18n.tr
 import com.example.ui.theme.FocusHomeThemeStyle
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.resolveFocusHomeStyle
@@ -330,17 +336,20 @@ fun FocusHomeScreen(
         contentAlignment = Alignment.TopCenter
     ) {
         if (wallpaperBitmap != null && bgMode == HomeBackgroundMode.CUSTOM_IMAGE) {
+            val dimAlpha = prefs.homeBackgroundDimAlpha.coerceIn(0f, 0.75f)
             Image(
                 bitmap = wallpaperBitmap!!.asImageBitmap(),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = prefs.homeBackgroundDimAlpha.coerceIn(0.10f, 0.75f)))
-            )
+            if (dimAlpha > 0.005f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = dimAlpha))
+                )
+            }
         }
         Column(
             modifier = Modifier
@@ -380,17 +389,17 @@ fun FocusHomeScreen(
                         Text(
                             text = when {
                                 uiState.isQuickBlockRunning ->
-                                    "집중 중 · ${FocusRuleEvaluator.formatDurationHms(uiState.quickBlockRemainingMillis)}"
+                                    "${tr("집중 중", "Focusing")} · ${FocusRuleEvaluator.formatDurationHms(uiState.quickBlockRemainingMillis)}"
                                 blockedAppsCount > 0 ->
-                                    "차단 숨김 ${blockedAppsCount}개"
+                                    tr("차단 숨김 ${blockedAppsCount}개", "$blockedAppsCount hidden")
                                 bgMode == HomeBackgroundMode.CUSTOM_IMAGE && wallpaperBitmap != null ->
-                                    "포커스 홈 · 내 배경사진"
+                                    tr("포커스 홈 · 배경사진", "Focus Home · Photo")
                                 bgMode == HomeBackgroundMode.PRESET_COLOR && prefs.customHomeColorHex.isNotBlank() ->
-                                    "포커스 홈 · 지정 색상"
+                                    tr("포커스 홈 · 색상", "Focus Home · Color")
                                 bgMode == HomeBackgroundMode.PRESET_COLOR ->
-                                    "포커스 홈 · ${homeTheme.displayName}"
+                                    "${tr("포커스 홈", "Focus Home")} · ${homeTheme.localizedName()}"
                                 else ->
-                                    "포커스 홈 · ${prefs.parsedColorTheme.displayName.substringBefore(" ")}"
+                                    "${tr("포커스 홈", "Focus Home")} · ${prefs.resolvedColorTheme(themeStyle.isDark).localizedShortName()}"
                             },
                             style = MaterialTheme.typography.labelLarge.copy(
                                 fontFamily = if (uiState.isQuickBlockRunning) JetBrainsMonoFamily else MaterialTheme.typography.labelLarge.fontFamily,
@@ -413,7 +422,7 @@ fun FocusHomeScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = "스마트 자동 폴더 정리",
+                            contentDescription = tr("자동 폴더 정리", "Auto Organize Folders"),
                             tint = themeStyle.accent
                         )
                     }
@@ -427,7 +436,7 @@ fun FocusHomeScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.CreateNewFolder,
-                            contentDescription = "새 앱 폴더 만들기",
+                            contentDescription = tr("새 폴더", "New Folder"),
                             tint = themeStyle.primaryText
                         )
                     }
@@ -437,7 +446,7 @@ fun FocusHomeScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Palette,
-                            contentDescription = "홈 테마 설정",
+                            contentDescription = tr("배경 · 테마 · 언어", "Wallpaper · Theme · Language"),
                             tint = themeStyle.primaryText
                         )
                     }
@@ -453,8 +462,10 @@ fun FocusHomeScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "사용 가능한 앱 ${usableApps.size}개" +
-                        if (uiState.homeFolders.isNotEmpty()) " · 폴더 ${uiState.homeFolders.size}개" else "",
+                    text = tr(
+                        "사용 가능 ${usableApps.size}개" + if (uiState.homeFolders.isNotEmpty()) " · 폴더 ${uiState.homeFolders.size}개" else "",
+                        "${usableApps.size} apps" + if (uiState.homeFolders.isNotEmpty()) " · ${uiState.homeFolders.size} folders" else ""
+                    ),
                     style = MaterialTheme.typography.labelMedium,
                     color = themeStyle.secondaryText
                 )
@@ -476,7 +487,7 @@ fun FocusHomeScreen(
                             modifier = Modifier.size(13.dp)
                         )
                         Text(
-                            text = "차단 ${blockedAppsCount}개 폴더 보기",
+                            text = tr("차단 ${blockedAppsCount}개", "$blockedAppsCount blocked"),
                             style = MaterialTheme.typography.labelSmall,
                             color = themeStyle.accent,
                             fontWeight = FontWeight.SemiBold
@@ -509,7 +520,10 @@ fun FocusHomeScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "전체 자동 정리 · ${fullSuggestedFolders.size}개 분야별 폴더로 한 번에 묶기",
+                            text = tr(
+                                "분야별 자동 정리 (${fullSuggestedFolders.size}개 폴더)",
+                                "Auto-Organize (${fullSuggestedFolders.size} folders)"
+                            ),
                             style = MaterialTheme.typography.labelMedium,
                             color = themeStyle.primaryText,
                             fontWeight = FontWeight.SemiBold,
@@ -564,18 +578,12 @@ fun FocusHomeScreen(
                                 )
                                 Text(
                                     text = if (searchQuery.isNotBlank()) {
-                                        "검색 결과에 해당하는 사용 가능 앱이 없습니다"
+                                        tr("검색 결과가 없습니다", "No matching apps")
                                     } else {
-                                        "현재 사용 가능한 앱이 없습니다"
+                                        tr("사용 가능한 앱이 없습니다", "No available apps")
                                     },
                                     style = MaterialTheme.typography.titleSmall,
                                     color = themeStyle.primaryText,
-                                    textAlign = TextAlign.Center
-                                )
-                                Text(
-                                    text = "차단 중인 앱은 집중을 위해 홈에서 자동으로 숨겨집니다.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = themeStyle.secondaryText,
                                     textAlign = TextAlign.Center
                                 )
                             }
@@ -661,7 +669,7 @@ fun FocusHomeScreen(
                     Box(modifier = Modifier.weight(1f)) {
                         if (searchQuery.isEmpty()) {
                             Text(
-                                text = "사용 가능한 앱 검색…",
+                                text = tr("앱 검색…", "Search apps…"),
                                 color = themeStyle.secondaryText,
                                 style = MaterialTheme.typography.bodyMedium
                             )
@@ -688,7 +696,7 @@ fun FocusHomeScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
-                                contentDescription = "검색어 지우기",
+                                contentDescription = tr("지우기", "Clear"),
                                 tint = themeStyle.secondaryText,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -763,7 +771,7 @@ fun FocusHomeScreen(
                     tint = MaterialTheme.colorScheme.primary
                 )
             },
-            title = { Text("전체 앱 분야별 자동 분류") },
+            title = { Text(tr("분야별 자동 분류", "Auto-Organize Apps")) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Surface(
@@ -778,22 +786,12 @@ fun FocusHomeScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "새 앱 자동 분류",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = if (uiState.appPreferences.autoCategorizeNewApps) {
-                                        "켜짐 · 새로 설치한 앱을 분야별 폴더에 자동 배치합니다"
-                                    } else {
-                                        "꺼짐 · 새로 설치한 앱은 홈에 그대로 표시됩니다"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            Text(
+                                text = tr("새 앱 자동 분류", "Auto-sort new apps"),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f)
+                            )
                             Switch(
                                 checked = uiState.appPreferences.autoCategorizeNewApps,
                                 onCheckedChange = onToggleAutoCategorizeNewApps,
@@ -801,12 +799,6 @@ fun FocusHomeScreen(
                             )
                         }
                     }
-
-                    Text(
-                        text = "플레이스토어 카테고리 정보와 한국·글로벌 앱 규칙, 기본 시스템 앱 구분을 조합해 모든 앱을 분야별 폴더로 자동 분류합니다.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
 
                     if (uiState.homeFolders.isNotEmpty()) {
                         Row(
@@ -1338,6 +1330,7 @@ private fun ExpandedFolderDialog(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FolderMetaDialog(
     title: String,
@@ -1352,6 +1345,7 @@ private fun FolderMetaDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(dismissOnBackPress = false),
         icon = {
             Icon(
                 imageVector = Icons.Rounded.Apps,
@@ -1360,6 +1354,28 @@ private fun FolderMetaDialog(
         },
         title = { Text(title, fontWeight = FontWeight.Bold) },
         text = {
+            val isImeVisible = WindowInsets.isImeVisible
+            val focusManager = LocalFocusManager.current
+            val keyboardController = LocalSoftwareKeyboardController.current
+            var isNameFocused by remember { mutableStateOf(false) }
+            var wasImeVisible by remember { mutableStateOf(false) }
+
+            LaunchedEffect(isImeVisible) {
+                if (wasImeVisible && !isImeVisible && isNameFocused) {
+                    focusManager.clearFocus(force = true)
+                }
+                wasImeVisible = isImeVisible
+            }
+
+            BackHandler {
+                if (isImeVisible || isNameFocused) {
+                    keyboardController?.hide()
+                    focusManager.clearFocus(force = true)
+                } else {
+                    onDismiss()
+                }
+            }
+
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 OutlinedTextField(
                     value = name,
@@ -1367,8 +1383,16 @@ private fun FolderMetaDialog(
                     label = { Text("폴더 이름") },
                     placeholder = { Text("예: 업무, 금융, 메신저") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            keyboardController?.hide()
+                            focusManager.clearFocus(force = true)
+                        }
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .onFocusChanged { isNameFocused = it.isFocused }
                         .testTag("folder_name_input")
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

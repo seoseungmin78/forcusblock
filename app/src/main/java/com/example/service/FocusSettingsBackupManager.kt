@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.example.data.local.AlarmVibrationPattern
 import com.example.data.local.AppColorTheme
+import com.example.data.local.AppLanguage
 import com.example.data.local.AppLaunchRoutineEntity
 import com.example.data.local.AppListMode
 import com.example.data.local.AppPreferencesEntity
@@ -151,10 +152,12 @@ object FocusSettingsBackupManager {
         val prefs = repository.getAppPreferencesSnapshot()
         if (prefs.themeMode != AppThemeMode.SYSTEM.name ||
             prefs.colorTheme != AppColorTheme.COBALT.name ||
+            prefs.lightColorTheme.isNotBlank() ||
             prefs.focusHomeTheme != FocusHomeTheme.MIDNIGHT.name ||
             prefs.homeBackgroundMode != HomeBackgroundMode.FOLLOW_APP_THEME.name ||
             prefs.homeBackgroundImagePath.isNotBlank() ||
-            prefs.customHomeColorHex.isNotBlank()
+            prefs.customHomeColorHex.isNotBlank() ||
+            prefs.appLanguage != AppLanguage.SYSTEM.name
         ) {
             return true
         }
@@ -293,6 +296,7 @@ object FocusSettingsBackupManager {
                 JSONObject().apply {
                     put("themeMode", appPrefs.themeMode)
                     put("colorTheme", appPrefs.colorTheme)
+                    put("lightColorTheme", appPrefs.lightColorTheme)
                     put("focusHomeTheme", appPrefs.focusHomeTheme)
                     put("showBlockedInHome", appPrefs.showBlockedInHome)
                     put("autoCategorizeNewApps", appPrefs.autoCategorizeNewApps)
@@ -300,6 +304,7 @@ object FocusSettingsBackupManager {
                     put("homeBackgroundImagePath", appPrefs.homeBackgroundImagePath)
                     put("homeBackgroundDimAlpha", appPrefs.homeBackgroundDimAlpha.toDouble())
                     put("customHomeColorHex", appPrefs.customHomeColorHex)
+                    put("appLanguage", appPrefs.appLanguage)
                 }
             )
 
@@ -384,10 +389,12 @@ object FocusSettingsBackupManager {
             hasContextTriggers = contextTriggers.hasAnyTriggerEnabled,
             hasCustomPreferences = appPrefs.themeMode != AppThemeMode.SYSTEM.name ||
                 appPrefs.colorTheme != AppColorTheme.COBALT.name ||
+                appPrefs.lightColorTheme.isNotBlank() ||
                 appPrefs.focusHomeTheme != FocusHomeTheme.MIDNIGHT.name ||
                 appPrefs.homeBackgroundMode != HomeBackgroundMode.FOLLOW_APP_THEME.name ||
                 appPrefs.homeBackgroundImagePath.isNotBlank() ||
-                appPrefs.customHomeColorHex.isNotBlank(),
+                appPrefs.customHomeColorHex.isNotBlank() ||
+                appPrefs.appLanguage != AppLanguage.SYSTEM.name,
             hasCustomTimerPrefs = isCustomTimerPrefs(earphoneTimer)
         )
         return root.toString(2) to summary
@@ -497,10 +504,12 @@ object FocusSettingsBackupManager {
 
         val prefsObj = root.optJSONObject("appPreferences")
         val restoredPrefs = if (prefsObj != null) {
+            val rawLightColor = prefsObj.optString("lightColorTheme", "").trim()
             AppPreferencesEntity(
                 id = 1,
                 themeMode = AppThemeMode.fromStored(prefsObj.optString("themeMode", AppThemeMode.SYSTEM.name)).name,
                 colorTheme = AppColorTheme.fromStored(prefsObj.optString("colorTheme", AppColorTheme.COBALT.name)).name,
+                lightColorTheme = if (rawLightColor.isBlank()) "" else AppColorTheme.fromStored(rawLightColor).name,
                 focusHomeTheme = FocusHomeTheme.fromStored(
                     prefsObj.optString("focusHomeTheme", FocusHomeTheme.MIDNIGHT.name)
                 ).name,
@@ -510,8 +519,11 @@ object FocusSettingsBackupManager {
                     prefsObj.optString("homeBackgroundMode", HomeBackgroundMode.FOLLOW_APP_THEME.name)
                 ).name,
                 homeBackgroundImagePath = prefsObj.optString("homeBackgroundImagePath", ""),
-                homeBackgroundDimAlpha = prefsObj.optDouble("homeBackgroundDimAlpha", 0.36).toFloat().coerceIn(0.10f, 0.75f),
-                customHomeColorHex = prefsObj.optString("customHomeColorHex", "")
+                homeBackgroundDimAlpha = prefsObj.optDouble("homeBackgroundDimAlpha", 0.35).toFloat().coerceIn(0f, 0.75f),
+                customHomeColorHex = prefsObj.optString("customHomeColorHex", ""),
+                appLanguage = AppLanguage.fromStored(
+                    prefsObj.optString("appLanguage", AppLanguage.SYSTEM.name)
+                ).name
             )
         } else {
             null
@@ -632,10 +644,12 @@ object FocusSettingsBackupManager {
             hasCustomPreferences = restoredPrefs != null && (
                 restoredPrefs.themeMode != AppThemeMode.SYSTEM.name ||
                     restoredPrefs.colorTheme != AppColorTheme.COBALT.name ||
+                    restoredPrefs.lightColorTheme.isNotBlank() ||
                     restoredPrefs.focusHomeTheme != FocusHomeTheme.MIDNIGHT.name ||
                     restoredPrefs.homeBackgroundMode != HomeBackgroundMode.FOLLOW_APP_THEME.name ||
                     restoredPrefs.homeBackgroundImagePath.isNotBlank() ||
-                    restoredPrefs.customHomeColorHex.isNotBlank()
+                    restoredPrefs.customHomeColorHex.isNotBlank() ||
+                    restoredPrefs.appLanguage != AppLanguage.SYSTEM.name
                 ),
             hasCustomTimerPrefs = restoredTimer != null && isCustomTimerPrefs(restoredTimer)
         )

@@ -27,7 +27,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.FormatListNumbered
-import androidx.compose.material.icons.rounded.GppGood
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Public
@@ -39,7 +38,6 @@ import androidx.compose.material.icons.rounded.VpnLock
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -77,9 +75,9 @@ import com.example.service.WebsiteCategory
 import com.example.service.WebsitePresetBundle
 import com.example.service.WebsiteRuleEvaluator
 import com.example.ui.components.TopWebsitesBrowserSheet
-import com.example.ui.theme.CobaltLight
-import com.example.ui.theme.MintAccent
+import com.example.ui.i18n.tr
 import com.example.ui.theme.LocalFocusChromePalette
+import com.example.ui.theme.MintAccent
 import com.example.ui.viewmodel.FocusUiState
 
 @Composable
@@ -150,25 +148,16 @@ fun WebsitesScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = "뒤로 가기"
+                                contentDescription = tr("뒤로 가기", "Back")
                             )
                         }
                     }
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(
-                            text = "웹사이트 · 우회 차단",
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "로컬 DNS 방화벽과 브라우저 감시로 모든 브라우저·시크릿 탭·우회 접속을 막습니다",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Text(
+                        text = tr("웹사이트 차단", "Website Blocking"),
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
 
@@ -231,18 +220,18 @@ fun WebsitesScreen(
                                 Column {
                                     Text(
                                         text = if (config.isEnabled && isVpnActive) {
-                                            "로컬 DNS 웹 방화벽 작동 중"
+                                            tr("DNS 웹 방화벽 작동 중", "DNS Firewall Active")
                                         } else if (config.isEnabled) {
-                                            "웹 차단 대기 중 (VPN 허용 필요)"
+                                            tr("VPN 권한 필요", "VPN Permission Needed")
                                         } else {
-                                            "웹사이트 차단 꺼짐"
+                                            tr("웹사이트 차단 꺼짐", "Website Blocking Off")
                                         },
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = Color.White
                                     )
                                     Text(
-                                        text = "활성 웹 규칙 ${enabledCount}개 · 외부 서버 전송 없음(기기 내 처리)",
+                                        text = tr("활성 규칙 ${enabledCount}개 · 로컬 처리", "$enabledCount active rules · On-device"),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = Color.White.copy(alpha = 0.72f)
                                     )
@@ -267,9 +256,9 @@ fun WebsitesScreen(
                             )
                             StatusPill(
                                 label = if (uiState.permissionStatus.accessibilityServiceConnected) {
-                                    "주소창 감시 ON"
+                                    tr("주소창 감시 ON", "URL Guard ON")
                                 } else {
-                                    "주소창 감시 대기"
+                                    tr("주소창 감시 OFF", "URL Guard OFF")
                                 },
                                 active = uiState.permissionStatus.accessibilityServiceConnected,
                                 modifier = Modifier.weight(1f)
@@ -278,36 +267,13 @@ fun WebsitesScreen(
 
                         if (!uiState.lastBlockedDomain.isNullOrBlank()) {
                             Text(
-                                text = "최근 차단된 도메인: ${uiState.lastBlockedDomain}",
+                                text = tr(
+                                    "최근 차단: ${uiState.lastBlockedDomain}",
+                                    "Last blocked: ${uiState.lastBlockedDomain}"
+                                ),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MintAccent
                             )
-                        }
-
-                        if (!config.isEnabled) {
-                            Button(
-                                onClick = { onToggleWebsiteGuard(true) },
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MintAccent,
-                                    contentColor = Color(0xFF061533)
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("website_guard_enable_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.GppGood,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "웹사이트 차단 · 우회 방지 켜기",
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
                         }
                     }
                 }
@@ -337,14 +303,17 @@ fun WebsitesScreen(
                                     tint = MaterialTheme.colorScheme.onTertiaryContainer
                                 )
                                 Text(
-                                    text = "비공개 DNS(Private DNS) 우회 주의",
+                                    text = tr("비공개 DNS 우회 주의", "Private DNS Warning"),
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onTertiaryContainer
                                 )
                             }
                             Text(
-                                text = "휴대폰의 '프라이빗 DNS'가 켜져 있으면 로컬 DNS 방화벽을 우회할 수 있습니다. 프라이빗 DNS를 끄거나 접근성 주소창 감시를 함께 켜 두세요.",
+                                text = tr(
+                                    "비공개 DNS를 끄거나 접근성 감시를 켜 두세요.",
+                                    "Turn off Private DNS or keep Accessibility guard enabled."
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.9f)
                             )
@@ -354,7 +323,7 @@ fun WebsitesScreen(
                                     shape = RoundedCornerShape(10.dp),
                                     modifier = Modifier.testTag("website_open_network_settings_button")
                                 ) {
-                                    Text("네트워크 설정 열기")
+                                    Text(tr("네트워크 설정", "Network Settings"))
                                 }
                                 if (!uiState.permissionStatus.accessibilityServiceConnected) {
                                     OutlinedButton(
@@ -362,7 +331,7 @@ fun WebsitesScreen(
                                         shape = RoundedCornerShape(10.dp),
                                         modifier = Modifier.testTag("website_open_accessibility_button")
                                     ) {
-                                        Text("접근성 감시 켜기")
+                                        Text(tr("접근성 설정", "Accessibility"))
                                     }
                                 }
                             }
@@ -381,7 +350,7 @@ fun WebsitesScreen(
                 ) {
                     Column(
                         modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -393,15 +362,14 @@ fun WebsitesScreen(
                                 tint = MaterialTheme.colorScheme.primary
                             )
                             Text(
-                                text = "우회 접속 차단 설정",
+                                text = tr("우회 차단", "Anti-Bypass"),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
 
                         AntiBypassToggleRow(
-                            title = "보안 DNS (DoH) 우회 차단",
-                            subtitle = "크롬·삼성 인터넷의 외부 보안 DNS(dns.google, cloudflare-dns 등) 우회를 막습니다",
+                            title = tr("보안 DNS (DoH) 차단", "Block DNS-over-HTTPS (DoH)"),
                             checked = config.blockDohResolvers,
                             enabled = !isLockedByStrict,
                             testTag = "toggle_block_doh",
@@ -410,8 +378,7 @@ fun WebsitesScreen(
                             }
                         )
                         AntiBypassToggleRow(
-                            title = "우회 VPN · 프록시 · Tor 앱 차단",
-                            subtitle = "1.1.1.1, ProtonVPN, NordVPN, Tor, Opera Mini 등 우회 앱 실행을 차단합니다",
+                            title = tr("VPN · 프록시 · Tor 앱 차단", "Block VPN, Proxy & Tor apps"),
                             checked = config.blockBypassApps,
                             enabled = !isLockedByStrict,
                             testTag = "toggle_block_bypass_apps",
@@ -420,8 +387,7 @@ fun WebsitesScreen(
                             }
                         )
                         AntiBypassToggleRow(
-                            title = "브라우저 주소창 · 시크릿 탭 감지",
-                            subtitle = "접근성으로 크롬·삼성 인터넷·웨일·파이어폭스 주소창과 키워드를 실시간 차단합니다",
+                            title = tr("브라우저 주소창 · 시크릿 탭 감지", "Browser URL bar & Incognito guard"),
                             checked = config.blockBrowserUrlBar,
                             enabled = !isLockedByStrict,
                             testTag = "toggle_block_browser_url",
@@ -446,7 +412,7 @@ fun WebsitesScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = "차단할 웹사이트 / 키워드 추가",
+                            text = tr("사이트 · 키워드 추가", "Add Site or Keyword"),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -465,7 +431,7 @@ fun WebsitesScreen(
                                         modifier = Modifier.size(16.dp)
                                     )
                                 },
-                                label = { Text("도메인 (하위 주소 포함)") },
+                                label = { Text(tr("도메인", "Domain")) },
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("website_type_domain_chip")
@@ -480,7 +446,7 @@ fun WebsitesScreen(
                                         modifier = Modifier.size(16.dp)
                                     )
                                 },
-                                label = { Text("키워드 포함 차단") },
+                                label = { Text(tr("키워드", "Keyword")) },
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("website_type_keyword_chip")
@@ -498,9 +464,9 @@ fun WebsitesScreen(
                                 placeholder = {
                                     Text(
                                         if (selectedType == WebsiteRuleType.DOMAIN) {
-                                            "예: youtube.com, instagram.com"
+                                            "youtube.com"
                                         } else {
-                                            "예: shorts, webtoon, reels"
+                                            "shorts, reels"
                                         }
                                     )
                                 },
@@ -523,23 +489,13 @@ fun WebsitesScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Add,
-                                    contentDescription = "추가",
+                                    contentDescription = tr("추가", "Add"),
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("추가")
+                                Text(tr("추가", "Add"))
                             }
                         }
-
-                        Text(
-                            text = if (selectedType == WebsiteRuleType.DOMAIN) {
-                                "도메인을 추가하면 모바일(m.*), 서브도메인, 단축 주소(youtu.be 등)까지 함께 차단됩니다."
-                            } else {
-                                "키워드가 포함된 도메인이나 브라우저 주소(예: /shorts) 접속을 자동으로 막습니다."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 }
             }
@@ -573,12 +529,15 @@ fun WebsitesScreen(
                                 )
                                 Column {
                                     Text(
-                                        text = "기본 차단 추천 사이트 TOP 300",
+                                        text = tr("추천 차단 사이트 TOP 300", "Recommended Sites TOP 300"),
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = "국내·글로벌 시간 낭비 인기 사이트 300선 (${top300RegisteredCount}/300 등록됨)",
+                                        text = tr(
+                                            "${top300RegisteredCount}/300 등록됨",
+                                            "${top300RegisteredCount}/300 added"
+                                        ),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -594,7 +553,7 @@ fun WebsitesScreen(
                                 onClick = {
                                     onAddTopWebsitesBatch(
                                         TopWebsitesCatalog.TOP_30_ESSENTIALS,
-                                        "핵심 추천 TOP 30"
+                                        "TOP 30"
                                     )
                                 },
                                 shape = RoundedCornerShape(12.dp),
@@ -603,13 +562,13 @@ fun WebsitesScreen(
                                     .weight(1f)
                                     .testTag("website_add_top30_button")
                             ) {
-                                Text("TOP 30 핵심 추가", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(tr("TOP 30 추가", "Add TOP 30"), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             FilledTonalButton(
                                 onClick = {
                                     onAddTopWebsitesBatch(
                                         TopWebsitesCatalog.ALL_TOP_300,
-                                        "추천 사이트 TOP 300 전체"
+                                        "TOP 300"
                                     )
                                 },
                                 shape = RoundedCornerShape(12.dp),
@@ -618,7 +577,7 @@ fun WebsitesScreen(
                                     .weight(1f)
                                     .testTag("website_add_top300_all_button")
                             ) {
-                                Text("TOP 300 전체 추가", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(tr("TOP 300 전체", "Add All 300"), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
 
@@ -636,11 +595,11 @@ fun WebsitesScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("TOP 300 순위표 보면서 골라 담기", fontWeight = FontWeight.SemiBold)
+                            Text(tr("TOP 300 직접 선택", "Browse TOP 300"), fontWeight = FontWeight.SemiBold)
                         }
 
                         Text(
-                            text = "카테고리별 원터치 추가",
+                            text = tr("카테고리별 추가", "By Category"),
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontWeight = FontWeight.SemiBold
@@ -674,7 +633,7 @@ fun WebsitesScreen(
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "상황별 빠른 차단 묶음",
+                        text = tr("빠른 차단 묶음", "Quick Bundles"),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -684,7 +643,7 @@ fun WebsitesScreen(
                                 shape = RoundedCornerShape(18.dp),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                                 elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                                modifier = Modifier.width(230.dp)
+                                modifier = Modifier.width(210.dp)
                             ) {
                                 Column(
                                     modifier = Modifier.padding(14.dp),
@@ -695,13 +654,6 @@ fun WebsitesScreen(
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold
                                     )
-                                    Text(
-                                        text = bundle.subtitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
                                     OutlinedButton(
                                         onClick = { onApplyPresetBundle(bundle) },
                                         shape = RoundedCornerShape(10.dp),
@@ -709,7 +661,7 @@ fun WebsitesScreen(
                                             .fillMaxWidth()
                                             .testTag("website_preset_${bundle.id}")
                                     ) {
-                                        Text("묶음 추가 (${bundle.entries.size}개)")
+                                        Text(tr("추가 (${bundle.entries.size})", "Add (${bundle.entries.size})"))
                                     }
                                 }
                             }
@@ -727,7 +679,7 @@ fun WebsitesScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "등록된 차단 웹사이트 (${websites.size})",
+                            text = tr("차단 목록 (${websites.size})", "Blocked Sites (${websites.size})"),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -743,7 +695,7 @@ fun WebsitesScreen(
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Text(
-                                    text = "엄격 잠금 중",
+                                    text = tr("잠금 중", "Locked"),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.tertiary,
                                     fontWeight = FontWeight.Bold
@@ -760,7 +712,7 @@ fun WebsitesScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("전체 삭제")
+                                Text(tr("전체 삭제", "Clear All"))
                             }
                         }
                     }
@@ -780,12 +732,12 @@ fun WebsitesScreen(
                                     IconButton(onClick = { listSearchQuery = "" }) {
                                         Icon(
                                             imageVector = Icons.Rounded.Close,
-                                            contentDescription = "검색어 지우기"
+                                            contentDescription = tr("검색어 지우기", "Clear")
                                         )
                                     }
                                 }
                             },
-                            placeholder = { Text("등록된 ${websites.size}개 사이트 중 검색") },
+                            placeholder = { Text(tr("등록된 사이트 검색", "Search blocked sites")) },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
@@ -804,7 +756,7 @@ fun WebsitesScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "아직 등록된 웹사이트가 없습니다. 위에서 TOP 30 / TOP 300 추천 목록을 추가하거나 도메인을 직접 입력해 보세요.",
+                            text = tr("등록된 웹사이트가 없습니다.", "No blocked websites yet."),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(18.dp)
@@ -819,7 +771,7 @@ fun WebsitesScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "'$listSearchQuery'와 일치하는 등록 사이트가 없습니다.",
+                            text = tr("검색 결과가 없습니다.", "No matching sites."),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(18.dp)
@@ -880,9 +832,9 @@ fun WebsitesScreen(
                                 )
                                 Text(
                                     text = if (site.parsedRuleType == WebsiteRuleType.DOMAIN) {
-                                        "${site.pattern} · 하위 도메인 포함"
+                                        site.pattern
                                     } else {
-                                        "키워드: ${site.pattern}"
+                                        tr("키워드: ${site.pattern}", "Keyword: ${site.pattern}")
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -903,7 +855,7 @@ fun WebsitesScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.DeleteOutline,
-                                    contentDescription = "삭제",
+                                    contentDescription = tr("삭제", "Delete"),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
@@ -921,7 +873,7 @@ fun WebsitesScreen(
             alreadyBlockedDomains = existingDomainSet,
             onDismiss = { showTop300Sheet = false },
             onConfirmAdd = { picked ->
-                onAddTopWebsitesBatch(picked, "TOP 300 선택 사이트")
+                onAddTopWebsitesBatch(picked, "TOP 300")
                 showTop300Sheet = false
             }
         )
@@ -930,9 +882,14 @@ fun WebsitesScreen(
     if (showClearConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showClearConfirmDialog = false },
-            title = { Text("등록된 웹사이트 전체 삭제") },
+            title = { Text(tr("전체 삭제", "Clear All Sites")) },
             text = {
-                Text("등록된 ${websites.size}개의 차단 웹사이트 규칙을 모두 삭제할까요? 추천 TOP 300에서 언제든 다시 추가할 수 있습니다.")
+                Text(
+                    tr(
+                        "등록된 ${websites.size}개 사이트를 모두 삭제할까요?",
+                        "Delete all ${websites.size} blocked websites?"
+                    )
+                )
             },
             confirmButton = {
                 Button(
@@ -942,12 +899,12 @@ fun WebsitesScreen(
                     },
                     modifier = Modifier.testTag("website_clear_all_confirm")
                 ) {
-                    Text("모두 삭제")
+                    Text(tr("삭제", "Delete"))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showClearConfirmDialog = false }) {
-                    Text("취소")
+                    Text(tr("취소", "Cancel"))
                 }
             }
         )
@@ -988,7 +945,6 @@ private fun StatusPill(
 @Composable
 private fun AntiBypassToggleRow(
     title: String,
-    subtitle: String,
     checked: Boolean,
     enabled: Boolean,
     testTag: String,
@@ -999,18 +955,12 @@ private fun AntiBypassToggleRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Medium
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f)
+        )
         Switch(
             checked = checked,
             enabled = enabled,

@@ -48,9 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -65,6 +63,10 @@ import com.example.data.repository.InstalledAppsProvider
 import com.example.service.FocusRuleEvaluator
 import com.example.ui.components.AppIconView
 import com.example.ui.components.ContextTriggersCard
+import com.example.ui.i18n.formatDurationLocalized
+import com.example.ui.i18n.isEnglishUi
+import com.example.ui.i18n.lStr
+import com.example.ui.i18n.tr
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.viewmodel.FocusUiState
 import com.example.ui.viewmodel.StopwatchUiState
@@ -112,14 +114,15 @@ fun SchedulesScreen(
     var editingProfile by remember { mutableStateOf<BlockProfileEntity?>(null) }
     var isEditorOpen by remember { mutableStateOf(false) }
 
-    val templates = remember {
+    val isEn = isEnglishUi()
+    val templates = remember(isEn) {
         listOf(
             ProfileStarterTemplate(
-                title = "시험 집중",
-                subtitle = "허용 앱 외 전체 차단",
+                title = if (isEn) "Exam Focus" else "시험 집중",
+                subtitle = if (isEn) "Allowlist only" else "허용 앱 외 전체 차단",
                 icon = Icons.Rounded.CheckCircle,
                 draft = BlockProfileEntity(
-                    name = "시험 집중",
+                    name = if (isEn) "Exam Focus" else "시험 집중",
                     triggerType = BlockTriggerType.SCHEDULE.name,
                     listMode = AppListMode.ALLOWLIST.name,
                     daysOfWeekCsv = "1,2,3,4,5,6,7",
@@ -130,11 +133,11 @@ fun SchedulesScreen(
                 )
             ),
             ProfileStarterTemplate(
-                title = "오전 딥워크",
-                subtitle = "평일 09:00 ~ 12:00",
+                title = if (isEn) "Morning Deep Work" else "오전 딥워크",
+                subtitle = if (isEn) "Weekdays 09:00 ~ 12:00" else "평일 09:00 ~ 12:00",
                 icon = Icons.Rounded.WorkOutline,
                 draft = BlockProfileEntity(
-                    name = "오전 딥워크",
+                    name = if (isEn) "Morning Deep Work" else "오전 딥워크",
                     triggerType = BlockTriggerType.SCHEDULE.name,
                     listMode = AppListMode.BLOCKLIST.name,
                     daysOfWeekCsv = "1,2,3,4,5",
@@ -145,11 +148,11 @@ fun SchedulesScreen(
                 )
             ),
             ProfileStarterTemplate(
-                title = "수면 보호",
-                subtitle = "매일 23:00 ~ 07:00",
+                title = if (isEn) "Sleep Shield" else "수면 보호",
+                subtitle = if (isEn) "Daily 23:00 ~ 07:00" else "매일 23:00 ~ 07:00",
                 icon = Icons.Rounded.Bedtime,
                 draft = BlockProfileEntity(
-                    name = "수면 보호",
+                    name = if (isEn) "Sleep Shield" else "수면 보호",
                     triggerType = BlockTriggerType.SCHEDULE.name,
                     listMode = AppListMode.BLOCKLIST.name,
                     daysOfWeekCsv = "1,2,3,4,5,6,7",
@@ -160,11 +163,11 @@ fun SchedulesScreen(
                 )
             ),
             ProfileStarterTemplate(
-                title = "SNS 하루 30분",
-                subtitle = "일일 사용 한도 30분",
+                title = if (isEn) "SNS 30m Limit" else "SNS 하루 30분",
+                subtitle = if (isEn) "30 min daily cap" else "일일 사용 한도 30분",
                 icon = Icons.Rounded.HourglassTop,
                 draft = BlockProfileEntity(
-                    name = "SNS 하루 30분",
+                    name = if (isEn) "SNS 30m Limit" else "SNS 하루 30분",
                     triggerType = BlockTriggerType.DAILY_LIMIT.name,
                     listMode = AppListMode.BLOCKLIST.name,
                     dailyLimitMinutes = 30
@@ -185,26 +188,15 @@ fun SchedulesScreen(
                 .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = if (selectedSection == 0) {
-                        stringResource(R.string.schedules_title)
-                    } else {
-                        "알람 · 타이머 · 앱 루틴"
-                    },
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = if (selectedSection == 0) {
-                        stringResource(R.string.schedules_subtitle)
-                    } else {
-                        "이어폰 알람·타이머·스톱워치와 정시 자동 앱 실행 루틴을 한곳에서 관리합니다"
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            Text(
+                text = if (selectedSection == 0) {
+                    lStr(R.string.schedules_title)
+                } else {
+                    tr("알람 · 타이머 · 앱 루틴", "Alarms · Timer · Routines")
+                },
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold
+            )
 
             SingleChoiceSegmentedButtonRow(
                 modifier = Modifier.fillMaxWidth()
@@ -225,7 +217,10 @@ fun SchedulesScreen(
                     modifier = Modifier.testTag("schedules_segment_rules")
                 ) {
                     Text(
-                        text = "차단 일정 (${uiState.profiles.size})",
+                        text = tr(
+                            "차단 일정 (${uiState.profiles.size})",
+                            "Schedules (${uiState.profiles.size})"
+                        ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -248,9 +243,9 @@ fun SchedulesScreen(
                     val hasActiveTimer = uiState.earphoneTimer.isCurrentlyRunning(uiState.nowMillis)
                     Text(
                         text = if (hasActiveTimer) {
-                            "이어폰 알람·타이머 ●"
+                            tr("알람·타이머 ●", "Alarms & Timer ●")
                         } else {
-                            "이어폰 알람·타이머"
+                            tr("알람·타이머", "Alarms & Timer")
                         },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -321,7 +316,7 @@ fun SchedulesScreen(
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = stringResource(R.string.schedules_templates_title),
+                        text = lStr(R.string.schedules_templates_title),
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = FontWeight.SemiBold
@@ -398,15 +393,9 @@ fun SchedulesScreen(
                                 modifier = Modifier.size(44.dp)
                             )
                             Text(
-                                text = stringResource(R.string.schedules_empty_title),
+                                text = lStr(R.string.schedules_empty_title),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = stringResource(R.string.schedules_empty_desc),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
                             )
                         }
                     }
@@ -442,7 +431,7 @@ fun SchedulesScreen(
                         isEditorOpen = true
                     },
                     icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                    text = { Text(stringResource(R.string.schedules_add)) },
+                    text = { Text(lStr(R.string.schedules_add)) },
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier
@@ -483,8 +472,9 @@ private fun ProfileItemCard(
     onToggle: (Boolean) -> Unit,
     onClick: () -> Unit
 ) {
+    val isEn = isEnglishUi()
     val packages = remember(profile.packageNamesCsv) { profile.packageSet.toList() }
-    val daySummary = remember(profile.daysOfWeekCsv) { formatDaysSummary(profile.activeDays) }
+    val daySummary = remember(profile.daysOfWeekCsv, isEn) { formatDaysSummary(profile.activeDays, isEn) }
     val isAllowlist = profile.parsedListMode == AppListMode.ALLOWLIST
 
     Card(
@@ -516,9 +506,9 @@ private fun ProfileItemCard(
                         ) {
                             Text(
                                 text = if (profile.parsedTriggerType == BlockTriggerType.SCHEDULE) {
-                                    stringResource(R.string.profile_type_schedule)
+                                    lStr(R.string.profile_type_schedule)
                                 } else {
-                                    stringResource(R.string.profile_type_daily_limit)
+                                    lStr(R.string.profile_type_daily_limit)
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -535,9 +525,9 @@ private fun ProfileItemCard(
                         ) {
                             Text(
                                 text = if (isAllowlist) {
-                                    stringResource(R.string.list_mode_allowlist_badge)
+                                    lStr(R.string.list_mode_allowlist_badge)
                                 } else {
-                                    stringResource(R.string.list_mode_blocklist_badge)
+                                    lStr(R.string.list_mode_blocklist_badge)
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = if (isAllowlist) {
@@ -554,7 +544,7 @@ private fun ProfileItemCard(
                                 shape = RoundedCornerShape(8.dp)
                             ) {
                                 Text(
-                                    text = "적용 중",
+                                    text = tr("적용 중", "Active"),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.secondary,
                                     fontWeight = FontWeight.Bold,
@@ -565,7 +555,7 @@ private fun ProfileItemCard(
                         if (lockedByStrict) {
                             Icon(
                                 imageVector = Icons.Rounded.Lock,
-                                contentDescription = "엄격 모드 잠김",
+                                contentDescription = tr("엄격 모드 잠김", "Locked by Strict Mode"),
                                 tint = MaterialTheme.colorScheme.tertiary,
                                 modifier = Modifier.size(16.dp)
                             )
@@ -586,7 +576,8 @@ private fun ProfileItemCard(
                                 FocusRuleEvaluator.formatTime(profile.endHour, profile.endMinute)
                             } · $daySummary"
                         } else {
-                            "일일 허용 ${FocusRuleEvaluator.formatKoreanDuration(profile.dailyLimitMinutes * 60_000L)} 초과 시 차단"
+                            val dur = formatDurationLocalized(profile.dailyLimitMinutes * 60_000L, isEn)
+                            tr("일일 한도 $dur", "Daily limit $dur")
                         },
                         style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -606,7 +597,7 @@ private fun ProfileItemCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = if (isAllowlist) "허용" else "차단",
+                        text = if (isAllowlist) tr("허용", "Allow") else tr("차단", "Block"),
                         style = MaterialTheme.typography.labelSmall,
                         color = if (isAllowlist) {
                             MaterialTheme.colorScheme.secondary
@@ -633,7 +624,7 @@ private fun ProfileItemCard(
                 }
             } else if (isAllowlist) {
                 Text(
-                    text = "공통 예외 앱을 제외한 모든 앱 차단",
+                    text = tr("예외 앱 외 전체 차단", "Blocks all apps except allowed"),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.secondary
                 )
@@ -642,10 +633,14 @@ private fun ProfileItemCard(
     }
 }
 
-private fun formatDaysSummary(days: Set<Int>): String {
-    if (days.size == 7) return "매일"
-    if (days == setOf(1, 2, 3, 4, 5)) return "평일"
-    if (days == setOf(6, 7)) return "주말"
-    val labels = mapOf(1 to "월", 2 to "화", 3 to "수", 4 to "목", 5 to "금", 6 to "토", 7 to "일")
+private fun formatDaysSummary(days: Set<Int>, isEnglish: Boolean): String {
+    if (days.size == 7) return if (isEnglish) "Every day" else "매일"
+    if (days == setOf(1, 2, 3, 4, 5)) return if (isEnglish) "Weekdays" else "평일"
+    if (days == setOf(6, 7)) return if (isEnglish) "Weekends" else "주말"
+    val labels = if (isEnglish) {
+        mapOf(1 to "Mon", 2 to "Tue", 3 to "Wed", 4 to "Thu", 5 to "Fri", 6 to "Sat", 7 to "Sun")
+    } else {
+        mapOf(1 to "월", 2 to "화", 3 to "수", 4 to "목", 5 to "금", 6 to "토", 7 to "일")
+    }
     return days.sorted().mapNotNull { labels[it] }.joinToString(" ")
 }

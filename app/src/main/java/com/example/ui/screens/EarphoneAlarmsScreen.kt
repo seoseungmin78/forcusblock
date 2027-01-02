@@ -34,7 +34,6 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -78,6 +77,8 @@ import com.example.ui.components.AppLaunchRoutinePermissionBanner
 import com.example.ui.components.AppRoutineEditorSheet
 import com.example.ui.components.EarphoneStopwatchSection
 import com.example.ui.components.EarphoneTimerSection
+import com.example.ui.i18n.isEnglishUi
+import com.example.ui.i18n.tr
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalFocusChromePalette
 import com.example.ui.theme.MintAccent
@@ -150,18 +151,11 @@ fun EarphoneAlarmsScreen(
             // Header
             if (showHeader) {
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = "이어폰 알람 · 타이머 · 앱 루틴",
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "이어폰 알람·타이머·스톱워치 및 잠금화면 자동 앱 실행 루틴",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Text(
+                        text = tr("알람 · 타이머 · 앱 루틴", "Alarms · Timer · Routines"),
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
 
@@ -176,7 +170,7 @@ fun EarphoneAlarmsScreen(
                         modifier = Modifier.testTag("earphone_subtab_alarm")
                     ) {
                         Text(
-                            text = "알람",
+                            text = tr("알람", "Alarm"),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -189,7 +183,7 @@ fun EarphoneAlarmsScreen(
                         modifier = Modifier.testTag("earphone_subtab_timer")
                     ) {
                         Text(
-                            text = if (isTimerRunning) "타이머●" else "타이머",
+                            text = if (isTimerRunning) tr("타이머●", "Timer●") else tr("타이머", "Timer"),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -202,7 +196,11 @@ fun EarphoneAlarmsScreen(
                         modifier = Modifier.testTag("earphone_subtab_stopwatch")
                     ) {
                         Text(
-                            text = if (stopwatchState.isRunning) "스톱워치●" else "스톱워치",
+                            text = if (stopwatchState.isRunning) {
+                                tr("스톱워치●", "Watch●")
+                            } else {
+                                tr("스톱워치", "Watch")
+                            },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -215,7 +213,11 @@ fun EarphoneAlarmsScreen(
                         modifier = Modifier.testTag("earphone_subtab_routines")
                     ) {
                         Text(
-                            text = if (hasActiveRoutine) "앱 루틴●" else "앱 루틴",
+                            text = if (hasActiveRoutine) {
+                                tr("앱 루틴●", "Routine●")
+                            } else {
+                                tr("앱 루틴", "Routine")
+                            },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -247,13 +249,13 @@ fun EarphoneAlarmsScreen(
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "정확한 알람 권한 허용 권장",
+                                        text = tr("정확한 알람 권한 필요", "Exact alarm permission"),
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onTertiaryContainer
                                     )
                                     Text(
-                                        text = "화면이 꺼져도 정확한 시간에 타이머가 울리도록 허용해 주세요.",
+                                        text = tr("정시 타이머 실행을 위해 허용하세요.", "Allow for on-time timers."),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.9f)
                                     )
@@ -262,7 +264,7 @@ fun EarphoneAlarmsScreen(
                                     onClick = onOpenExactAlarmSettings,
                                     shape = RoundedCornerShape(10.dp)
                                 ) {
-                                    Text("허용")
+                                    Text(tr("허용", "Allow"))
                                 }
                             }
                         }
@@ -292,13 +294,7 @@ fun EarphoneAlarmsScreen(
                 }
             } else if (selectedSubTab == 3) {
                 item {
-                    AppLaunchRoutineHeroCard(
-                        uiState = uiState,
-                        onAddRoutine = {
-                            editingRoutine = null
-                            isRoutineEditorOpen = true
-                        }
-                    )
+                    AppLaunchRoutineHeroCard(uiState = uiState)
                 }
                 item {
                     AppLaunchRoutinePermissionBanner(
@@ -375,9 +371,12 @@ fun EarphoneAlarmsScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = if (connected) {
-                                        "이어폰 연결됨 · ${audioStatus.earphoneName ?: "이어폰"}"
+                                        tr(
+                                            "이어폰 연결됨 · ${audioStatus.earphoneName ?: "이어폰"}",
+                                            "Connected · ${audioStatus.earphoneName ?: "Earphones"}"
+                                        )
                                     } else {
-                                        "이어폰 미연결"
+                                        tr("이어폰 미연결", "No Earphones")
                                     },
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
@@ -387,9 +386,9 @@ fun EarphoneAlarmsScreen(
                                 )
                                 Text(
                                     text = if (connected) {
-                                        "이어폰 전용 알람이 스피커 누출 없이 이어폰으로만 울립니다"
+                                        tr("이어폰으로만 출력", "Audio routes to earphones only")
                                     } else {
-                                        "이어폰 전용 알람은 스피커 출력이 자동으로 차단됩니다"
+                                        tr("스피커 출력 자동 차단", "Speaker output automatically muted")
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color.White.copy(alpha = 0.74f)
@@ -402,12 +401,17 @@ fun EarphoneAlarmsScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             AudioStatusChip(
-                                label = if (connected) "이어폰 ON" else "이어폰 OFF",
+                                label = if (connected) tr("이어폰 ON", "Earphones ON") else tr("이어폰 OFF", "Earphones OFF"),
                                 active = connected,
                                 modifier = Modifier.weight(1f)
                             )
+                            val ringerLabel = when (audioStatus.ringerMode) {
+                                RingerModeState.NORMAL -> tr("벨소리 모드", "Sound")
+                                RingerModeState.VIBRATE -> tr("진동 모드", "Vibrate")
+                                RingerModeState.SILENT -> tr("무음 모드", "Silent")
+                            }
                             AudioStatusChip(
-                                label = audioStatus.ringerMode.displayName,
+                                label = ringerLabel,
                                 active = audioStatus.ringerMode == RingerModeState.NORMAL,
                                 modifier = Modifier.weight(1f)
                             )
@@ -440,9 +444,9 @@ fun EarphoneAlarmsScreen(
                                             triggerMs,
                                             uiState.nowMillis
                                         )
-                                        "다음 알람: $timeText · $countdown"
+                                        tr("다음 알람: $timeText · $countdown", "Next: %02d:%02d".format(alarm.hour, alarm.minute))
                                     } else {
-                                        "켜져 있는 알람이 없습니다. 아래 버튼으로 알람을 추가해 보세요."
+                                        tr("켜져 있는 알람이 없습니다", "No active alarms")
                                     },
                                     style = MaterialTheme.typography.labelLarge,
                                     color = Color.White.copy(alpha = 0.92f),
@@ -479,13 +483,13 @@ fun EarphoneAlarmsScreen(
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "정확한 알람 권한 허용 권장",
+                                    text = tr("정확한 알람 권한 필요", "Exact alarm permission"),
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onTertiaryContainer
                                 )
                                 Text(
-                                    text = "정시에 오차 없이 울리려면 '알람 및 리마인더' 권한을 허용해 주세요.",
+                                    text = tr("정시 알람을 위해 허용하세요.", "Allow for on-time alarms."),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.9f)
                                 )
@@ -495,7 +499,7 @@ fun EarphoneAlarmsScreen(
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.testTag("alarm_exact_permission_button")
                             ) {
-                                Text("허용")
+                                Text(tr("허용", "Allow"))
                             }
                         }
                     }
@@ -516,11 +520,11 @@ fun EarphoneAlarmsScreen(
                                 .fillMaxWidth()
                                 .padding(24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(56.dp)
+                                    .size(52.dp)
                                     .clip(CircleShape)
                                     .background(MaterialTheme.colorScheme.primaryContainer),
                                 contentAlignment = Alignment.Center
@@ -529,35 +533,14 @@ fun EarphoneAlarmsScreen(
                                     imageVector = Icons.Rounded.Headphones,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(28.dp)
+                                    modifier = Modifier.size(26.dp)
                                 )
                             }
                             Text(
-                                text = "아직 등록된 이어폰 알람이 없어요",
+                                text = tr("등록된 알람이 없습니다", "No alarms yet"),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
-                            Text(
-                                text = "이어폰 연결 여부, 무음·진동 모드 규칙, 원하는 노래와 진동 세기까지 세밀하게 설정할 수 있습니다.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Button(
-                                onClick = onAddAlarm,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("alarm_empty_add_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Add,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("첫 이어폰 알람 만들기", fontWeight = FontWeight.Bold)
-                            }
                         }
                     }
                 }
@@ -582,10 +565,10 @@ fun EarphoneAlarmsScreen(
                 icon = {
                     Icon(
                         imageVector = Icons.Rounded.Add,
-                        contentDescription = "이어폰 알람 추가"
+                        contentDescription = tr("알람 추가", "Add Alarm")
                     )
                 },
-                text = { Text("알람 추가", fontWeight = FontWeight.Bold) },
+                text = { Text(tr("알람 추가", "Add Alarm"), fontWeight = FontWeight.Bold) },
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
                 modifier = Modifier
@@ -602,10 +585,10 @@ fun EarphoneAlarmsScreen(
                 icon = {
                     Icon(
                         imageVector = Icons.Rounded.Add,
-                        contentDescription = "앱 자동 실행 루틴 추가"
+                        contentDescription = tr("새 앱 루틴", "New Routine")
                     )
                 },
-                text = { Text("새 앱 루틴", fontWeight = FontWeight.Bold) },
+                text = { Text(tr("새 앱 루틴", "New Routine"), fontWeight = FontWeight.Bold) },
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
                 modifier = Modifier
@@ -706,7 +689,7 @@ private fun EarphoneAlarmCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = alarm.label.ifBlank { "이어폰 알람" },
+                    text = alarm.label.ifBlank { tr("이어폰 알람", "Earphone Alarm") },
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -730,7 +713,7 @@ private fun EarphoneAlarmCard(
             ) {
                 AlarmInfoBadge(
                     icon = if (alarm.earphoneOnly) Icons.Rounded.Headphones else Icons.AutoMirrored.Rounded.VolumeUp,
-                    text = if (alarm.earphoneOnly) "이어폰 전용" else "스피커 허용",
+                    text = if (alarm.earphoneOnly) tr("이어폰 전용", "Earphones only") else tr("스피커 허용", "Speaker allowed"),
                     containerColor = if (alarm.earphoneOnly) {
                         MaterialTheme.colorScheme.secondaryContainer
                     } else {
@@ -744,20 +727,23 @@ private fun EarphoneAlarmCard(
                 )
                 AlarmInfoBadge(
                     icon = if (alarm.ringInSilentOrVibrate) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
-                    text = if (alarm.ringInSilentOrVibrate) "무음에도 소리 울림" else "무음 시 소리 끔",
+                    text = if (alarm.ringInSilentOrVibrate) tr("무음에도 소리", "Sound in silent") else tr("무음 시 소리 끔", "Mute in silent"),
                     containerColor = MaterialTheme.colorScheme.surfaceVariant,
                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 AlarmInfoBadge(
                     icon = Icons.Rounded.MusicNote,
-                    text = "${alarm.soundTitle.ifBlank { "기본 알람음" }} · ${alarm.clampedVolumePercent}%",
+                    text = "${alarm.soundTitle.ifBlank { tr("기본 알람음", "Default tone") }} · ${alarm.clampedVolumePercent}%",
                     containerColor = MaterialTheme.colorScheme.surfaceVariant,
                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 if (alarm.vibrationEnabled) {
                     AlarmInfoBadge(
                         icon = Icons.Rounded.Vibration,
-                        text = "진동 ${EarphoneAlarmDecisionEngine.intensityLabel(alarm.clampedVibrationIntensity)} · ${alarm.parsedVibrationPattern.displayName}",
+                        text = tr(
+                            "진동 ${EarphoneAlarmDecisionEngine.intensityLabel(alarm.clampedVibrationIntensity)}",
+                            "Vibrate ${alarm.clampedVibrationIntensity}%"
+                        ),
                         containerColor = MaterialTheme.colorScheme.surfaceVariant,
                         contentColor = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -782,7 +768,7 @@ private fun EarphoneAlarmCard(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("지금 울려보기", style = MaterialTheme.typography.labelMedium)
+                    Text(tr("미리 듣기", "Test"), style = MaterialTheme.typography.labelMedium)
                 }
 
                 IconButton(
@@ -791,7 +777,7 @@ private fun EarphoneAlarmCard(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = "알람 삭제",
+                        contentDescription = tr("알람 삭제", "Delete alarm"),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }

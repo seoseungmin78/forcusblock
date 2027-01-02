@@ -10,6 +10,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.FocusBlockApp
 import com.example.data.local.AppColorTheme
+import com.example.data.local.AppLanguage
 import com.example.data.local.AppLaunchRoutineEntity
 import com.example.data.local.AppListMode
 import com.example.data.local.AppPreferencesEntity
@@ -200,6 +201,10 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     private val canScheduleExactAlarms = MutableStateFlow(EarphoneAlarmScheduler.canScheduleExactAlarms(app))
     private val showPermissionDialog = MutableStateFlow(!usageStatsProvider.checkPermissionStatus().canBlockReliably)
     private val snackbarMessage = MutableStateFlow<String?>(null)
+    private val _isImportingWallpaper = MutableStateFlow(false)
+    val isImportingWallpaper: StateFlow<Boolean> = _isImportingWallpaper.asStateFlow()
+    private val _wallpaperErrorMessage = MutableStateFlow<String?>(null)
+    val wallpaperErrorMessage: StateFlow<String?> = _wallpaperErrorMessage.asStateFlow()
 
     private val coreDataFlow = combine(
         repository.quickBlockState,
@@ -1120,10 +1125,37 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateAppLanguage(language: AppLanguage) {
+        viewModelScope.launch {
+            val current = repository.getAppPreferencesSnapshot()
+            repository.saveAppPreferences(current.copy(appLanguage = language.name))
+        }
+    }
+
     fun updateAppColorTheme(colorTheme: AppColorTheme) {
         viewModelScope.launch {
             val current = repository.getAppPreferencesSnapshot()
             repository.saveAppPreferences(current.copy(colorTheme = colorTheme.name))
+        }
+    }
+
+    fun updateLightAppColorTheme(colorTheme: AppColorTheme) {
+        viewModelScope.launch {
+            val current = repository.getAppPreferencesSnapshot()
+            repository.saveAppPreferences(current.copy(lightColorTheme = colorTheme.name))
+        }
+    }
+
+    fun applyColorThemeToBothModes(colorTheme: AppColorTheme) {
+        viewModelScope.launch {
+            val current = repository.getAppPreferencesSnapshot()
+            repository.saveAppPreferences(
+                current.copy(
+                    colorTheme = colorTheme.name,
+                    lightColorTheme = colorTheme.name
+                )
+            )
+            snackbarMessage.value = "라이트 · 다크 모드 모두 '${colorTheme.displayName}' 색상을 적용했습니다."
         }
     }
 
@@ -1165,29 +1197,50 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun setHomeWallpaperImage(uri: Uri) {
+    fun activateSavedWallpaperImage() {
         viewModelScope.launch {
             val current = repository.getAppPreferencesSnapshot()
-            val savedPath = HomeWallpaperStorage.importWallpaperFromUri(
-                context = app,
-                sourceUri = uri
-            )
-            if (savedPath != null) {
+            if (current.homeBackgroundImagePath.isNotBlank()) {
+                _wallpaperErrorMessage.value = null
                 repository.saveAppPreferences(
-                    current.copy(
-                        homeBackgroundMode = HomeBackgroundMode.CUSTOM_IMAGE.name,
-                        homeBackgroundImagePath = savedPath
-                    )
+                    current.copy(homeBackgroundMode = HomeBackgroundMode.CUSTOM_IMAGE.name)
                 )
-                snackbarMessage.value = "홈 배경 이미지를 적용했습니다."
-            } else {
-                snackbarMessage.value = "선택한 이미지를 불러오지 못했습니다. 다른 사진을 선택해 주세요."
+            }
+        }
+    }
+
+    fun setHomeWallpaperImage(uri: Uri) {
+        viewModelScope.launch {
+            _isImportingWallpaper.value = true
+            _wallpaperErrorMessage.value = null
+            try {
+                val savedPath = HomeWallpaperStorage.importWallpaperFromUri(
+                    context = app,
+                    sourceUri = uri
+                )
+                if (savedPath != null) {
+                    val current = repository.getAppPreferencesSnapshot()
+                    repository.saveAppPreferences(
+                        current.copy(
+                            homeBackgroundMode = HomeBackgroundMode.CUSTOM_IMAGE.name,
+                            homeBackgroundImagePath = savedPath
+                        )
+                    )
+                    snackbarMessage.value = "홈 배경사진을 적용했습니다."
+                } else {
+                    val err = "선택한 사진을 불러오지 못했습니다. 다른 사진을 선택해 주세요."
+                    _wallpaperErrorMessage.value = err
+                    snackbarMessage.value = err
+                }
+            } finally {
+                _isImportingWallpaper.value = false
             }
         }
     }
 
     fun clearHomeWallpaperImage() {
         viewModelScope.launch {
+            _wallpaperErrorMessage.value = null
             val current = repository.getAppPreferencesSnapshot()
             HomeWallpaperStorage.deleteWallpaper(app, current.homeBackgroundImagePath)
             repository.saveAppPreferences(
@@ -1196,12 +1249,12 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
                     homeBackgroundImagePath = ""
                 )
             )
-            snackbarMessage.value = "홈 배경 이미지를 제거하고 앱 테마 배경으로 복원했습니다."
+            snackbarMessage.value = "홈 배경사진을 해제하고 기본 테마로 복원했습니다."
         }
     }
 
     fun updateHomeBackgroundDimAlpha(alpha: Float) {
-        val clamped = alpha.coerceIn(0.10f, 0.75f)
+        val clamped = alpha.coerceIn(0f, 0.75f)
         viewModelScope.launch {
             val current = repository.getAppPreferencesSnapshot()
             repository.saveAppPreferences(current.copy(homeBackgroundDimAlpha = clamped))

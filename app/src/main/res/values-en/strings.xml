@@ -1,0 +1,152 @@
+<resources>
+    <string name="app_name">FocusBlock</string>
+    <string name="accessibility_service_description">Detects blocked apps during active focus rules and displays the focus shield. Does not collect text or screen content.</string>
+
+    <!-- Navigation -->
+    <string name="nav_focus_home">Home</string>
+    <string name="nav_quick_block">Quick Block</string>
+    <string name="nav_schedules">Schedules</string>
+    <string name="nav_websites">Web Block</string>
+    <string name="nav_earphone_alarm">Earphone Alarm</string>
+    <string name="nav_strict_mode">Strict Mode</string>
+    <string name="nav_insights">Report</string>
+
+    <!-- Quick Block / Home -->
+    <string name="home_subtitle">Block distractions now</string>
+    <string name="quick_block_active_badge">Focus Block Active</string>
+    <string name="quick_block_ready_badge">Ready</string>
+    <string name="quick_block_start">Start Quick Block</string>
+    <string name="quick_block_stop">Stop Block</string>
+    <string name="quick_block_locked_by_strict">Locked by Strict Mode</string>
+    <string name="quick_block_select_apps">Select Apps to Block</string>
+    <string name="quick_block_no_apps_selected">Select apps to block first</string>
+    <string name="quick_block_duration_title">Focus Duration</string>
+    <string name="quick_block_apps_title">Blocked Apps</string>
+    <string name="quick_block_edit_apps">Edit</string>
+
+    <!-- Permissions -->
+    <string name="perm_section_title">Blocking Permissions</string>
+    <string name="perm_all_ready">Blocking engine ready</string>
+    <string name="perm_accessibility_title">Accessibility Service</string>
+    <string name="perm_accessibility_desc">Instant app blocking detection</string>
+    <string name="perm_usage_title">Usage Access</string>
+    <string name="perm_usage_desc">Needed for blocking and screen time</string>
+    <string name="perm_notification_title">Notifications</string>
+    <string name="perm_notification_desc">Shows active focus status</string>
+    <string name="perm_granted">Allowed</string>
+    <string name="perm_action_enable">Allow</string>
+
+    <!-- Summary Cards -->
+    <string name="summary_blocked_today">Blocked Today</string>
+    <string name="summary_active_rules">Active Rules</string>
+    <string name="summary_screen_time">Screen Time</string>
+    <string name="summary_permission_needed">Allow</string>
+
+    <!-- Schedules -->
+    <string name="schedules_title">Schedules &amp; Limits</string>
+    <string name="schedules_subtitle">Manage recurring schedules and daily limits</string>
+    <string name="schedules_add">New Rule</string>
+    <string name="schedules_empty_title">No blocking rules yet</string>
+    <string name="schedules_empty_desc">Tap New Rule or pick a preset to begin.</string>
+    <string name="schedules_templates_title">Quick Presets</string>
+    <string name="profile_type_schedule">Schedule</string>
+    <string name="profile_type_daily_limit">Daily Limit</string>
+    <string name="profile_editor_new_title">New Blocking Rule</string>
+    <string name="profile_editor_edit_title">Edit Blocking Rule</string>
+    <string name="profile_name_label">Rule Name</string>
+    <string name="profile_name_placeholder">e.g. Deep Work, Sleep Protection</string>
+    <string name="profile_save">Save</string>
+    <string name="profile_delete">Delete</string>
+    <string name="profile_cancel">Cancel</string>
+
+    <!-- Strict Mode -->
+    <string name="strict_title">Strict Mode</string>
+    <string name="strict_subtitle">Lock settings until timer ends</string>
+    <string name="strict_active_label">Strict Lock Active</string>
+    <string name="strict_inactive_label">Unlocked</string>
+    <string name="strict_activate_btn">Start Strict Lock</string>
+    <string name="strict_confirm_title">Enable Strict Mode?</string>
+    <string name="strict_confirm_body">Active blocking rules and Strict Mode cannot be turned off until the timer ends.</string>
+    <string name="strict_confirm_positive">Lock Now</string>
+    <string name="strict_opt_lock_profiles">Prevent disabling or deleting active rules</string>
+    <string name="strict_opt_lock_quick">Prevent stopping Quick Block early</string>
+    <string name="strict_opt_mindful_pause">Require 10s pause on block screen</string>
+
+    <!-- Insights -->
+    <string name="insights_title">Focus Report</string>
+    <string name="insights_subtitle">Screen time and blocked attempts</string>
+    <string name="insights_preview_shield">Preview Shield</string>
+    <string name="insights_screen_time_title">Today\'s App Usage</string>
+    <string name="insights_usage_empty_title">Usage Access Required</string>
+    <string name="insights_usage_empty_desc">Allow Usage Access to view today\'s app screen time.</string>
+    <string name="insights_weekly_blocks_title">Blocked Attempts (7 Days)</string>
+    <string name="insights_recent_log_title">Recent Blocks</string>
+    <string name="insights_recent_log_empty">No blocked app attempts yet.</string>
+
+    <!-- App Picker -->
+    <string name="app_picker_title">Select Apps to Block</string>
+    <string name="app_picker_search_hint">Search apps…</string>
+    <string name="app_picker_done">Done</string>
+    <string name="app_picker_clear">Clear</string>
+
+    <!-- Shield Activity -->
+    <string name="shield_badge">FocusBlock Active</string>
+    <string name="shield_headline">Time to Stay Focused</string>
+    <string name="shield_back_home">Go to Home</string>
+    <string name="shield_open_app">Open FocusBlock</string>
+    <string name="shield_preview_notice">Preview mode.</string>
+
+    <!-- App List Mode & Global Allowlist -->
+    <string name="list_mode_blocklist">Block Selected</string>
+    <string name="list_mode_allowlist">Allow Selected Only</string>
+    <string name="list_mode_blocklist_badge">Blocklist</string>
+    <string name="list_mode_allowlist_badge">Allowlist</string>
+    <string name="quick_block_allowlist_title">Allowed Apps</string>
+    <string name="quick_block_allowlist_empty">No allowed apps selected. Only exceptions remain open.</string>
+    <string name="quick_block_select_allowed_apps">Select Allowed</string>
+    <string name="global_allowlist_title">Always Allowed</string>
+    <string name="global_allowlist_desc">Excluded from all blocking rules</string>
+    <string name="global_allowlist_edit">Edit</string>
+    <string name="global_allowlist_empty">Add essential apps like Phone or Messages.</string>
+    <string name="app_picker_allowlist_title">Select Allowed Apps</string>
+    <string name="app_picker_allowlist_subtitle">All other apps will be blocked</string>
+    <string name="app_picker_blocklist_subtitle">Selected apps will be blocked immediately</string>
+    <string name="app_picker_global_title">Always Allowed Apps</string>
+    <string name="app_picker_global_subtitle">Excluded from all schedules and Quick Block</string>
+    <string name="app_picker_always_allowed_tag">Always Allowed</string>
+
+    <!-- Notifications -->
+    <string name="notif_channel_name">Focus Status</string>
+    <string name="notif_channel_desc">Shows active Quick Block and Strict Mode status</string>
+    <string name="notif_quick_block_title">FocusBlock Active</string>
+
+    <!-- Home Screen Widget -->
+    <string name="widget_focus_status_label">FocusBlock Status</string>
+    <string name="widget_focus_status_desc">Shows currently blocked app icons dimmed</string>
+    <string name="widget_status_idle">Idle</string>
+    <string name="widget_subtitle_default">Blocked apps are dimmed</string>
+    <string name="widget_empty_hint">Select apps in FocusBlock</string>
+    <string name="widget_blocked_app_1">Blocked App 1</string>
+    <string name="widget_blocked_app_2">Blocked App 2</string>
+    <string name="widget_blocked_app_3">Blocked App 3</string>
+    <string name="widget_blocked_app_4">Blocked App 4</string>
+    <string name="widget_blocked_app_5">Blocked App 5</string>
+
+    <!-- Focus Home Launcher -->
+    <string name="focus_home_launcher_label">FocusBlock Home</string>
+    <string name="app_picker_folder_title">Select Folder Apps</string>
+    <string name="app_picker_folder_subtitle">Only currently usable apps appear in folders</string>
+    <string name="app_picker_emergency_title">Emergency Pass Apps</string>
+    <string name="app_picker_emergency_subtitle">Only pre-registered apps can use 1–3 min passes</string>
+    <string name="qs_tile_label">Focus Block</string>
+
+    <!-- App Update -->
+    <string name="update_channel_name">App Updates</string>
+    <string name="update_channel_desc">Notifies when a new version is available</string>
+    <string name="update_card_title">App Update</string>
+    <string name="update_url_label">Metadata URL (latest.json)</string>
+    <string name="update_url_hint">https://github.com/seoseungmin78/forcusblock/releases/latest/download/latest.json</string>
+    <string name="update_check_now">Check Update</string>
+    <string name="update_download_install">Download &amp; Install</string>
+    <string name="update_grant_install_perm">Allow App Installs</string>
+</resources>

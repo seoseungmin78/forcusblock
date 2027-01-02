@@ -23,7 +23,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -37,10 +36,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.ui.i18n.lStr
+import com.example.ui.i18n.tr
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.update.AppUpdateMetadata
 import com.example.update.AppUpdateUiState
@@ -57,6 +57,7 @@ fun AppUpdateCard(
     modifier: Modifier = Modifier
 ) {
     var urlInput by rememberSaveable { mutableStateOf(updateState.metadataUrl) }
+    var showUrlEditor by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(updateState.metadataUrl) {
         if (urlInput.isBlank() && updateState.metadataUrl.isNotBlank()) {
@@ -91,86 +92,80 @@ fun AppUpdateCard(
                         tint = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = stringResource(R.string.update_card_title),
+                        text = lStr(R.string.update_card_title),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(
-                        text = "v${updateState.currentVersionName} (${updateState.currentVersionCode})",
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontFamily = JetBrainsMonoFamily,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer
+                    ) {
+                        Text(
+                            text = "v${updateState.currentVersionName} (${updateState.currentVersionCode})",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = JetBrainsMonoFamily,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                    TextButton(
+                        onClick = { showUrlEditor = !showUrlEditor },
+                        modifier = Modifier.testTag("update_toggle_url_button")
+                    ) {
+                        Text(
+                            text = tr("URL", "URL"),
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
                 }
             }
 
-            Text(
-                text = "HTTPS 버전 메타데이터(latest.json)를 확인해 새 버전이 있으면 알림을 띄우고, DownloadManager로 APK를 받아 SHA-256 검증 후 설치 화면을 엽니다.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            if (showUrlEditor) {
+                OutlinedTextField(
+                    value = urlInput,
+                    onValueChange = { urlInput = it },
+                    label = { Text(lStr(R.string.update_url_label)) },
+                    placeholder = { Text(lStr(R.string.update_url_hint)) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("update_metadata_url_input")
+                )
+            }
 
-            OutlinedTextField(
-                value = urlInput,
-                onValueChange = { urlInput = it },
-                label = { Text(stringResource(R.string.update_url_label)) },
-                placeholder = { Text(stringResource(R.string.update_url_hint)) },
-                singleLine = true,
+            Button(
+                onClick = {
+                    if (urlInput.trim() != updateState.metadataUrl) {
+                        onSaveMetadataUrl(urlInput)
+                    }
+                    onCheckNow()
+                },
+                enabled = !updateState.isChecking,
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("update_metadata_url_input")
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    .height(48.dp)
+                    .testTag("update_check_button")
             ) {
-                OutlinedButton(
-                    onClick = { onSaveMetadataUrl(urlInput) },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("update_save_url_button")
-                ) {
-                    Text("URL 저장", fontWeight = FontWeight.SemiBold)
-                }
-
-                Button(
-                    onClick = {
-                        if (urlInput.trim() != updateState.metadataUrl) {
-                            onSaveMetadataUrl(urlInput)
-                        }
-                        onCheckNow()
-                    },
-                    enabled = !updateState.isChecking,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("update_check_button")
-                ) {
-                    if (updateState.isChecking) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                    } else {
-                        Text(
-                            text = stringResource(R.string.update_check_now),
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                if (updateState.isChecking) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                } else {
+                    Text(
+                        text = lStr(R.string.update_check_now),
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
 
@@ -187,18 +182,14 @@ fun AppUpdateCard(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = "새 버전 v${available.versionName} (빌드 ${available.versionCode}) 사용 가능",
+                            text = tr(
+                                "새 버전 v${available.versionName} (${available.versionCode})",
+                                "New version v${available.versionName} (${available.versionCode})"
+                            ),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
-                        if (!available.sha256.isNullOrBlank()) {
-                            Text(
-                                text = "SHA-256 무결성 검증 포함",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
-                            )
-                        }
                         Button(
                             onClick = onStartDownload,
                             enabled = !updateState.isDownloading,
@@ -216,9 +207,9 @@ fun AppUpdateCard(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = if (updateState.isDownloading) {
-                                    "다운로드 진행 중 (알림바 확인)"
+                                    tr("다운로드 중...", "Downloading...")
                                 } else {
-                                    stringResource(R.string.update_download_install)
+                                    lStr(R.string.update_download_install)
                                 },
                                 fontWeight = FontWeight.Bold
                             )
@@ -243,7 +234,7 @@ fun AppUpdateCard(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("검증 완료된 업데이트 설치 열기", fontWeight = FontWeight.Bold)
+                    Text(tr("업데이트 설치", "Install Update"), fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -267,7 +258,7 @@ fun AppUpdateCard(
                             tint = MaterialTheme.colorScheme.onTertiaryContainer
                         )
                         Text(
-                            text = "새 버전 알림을 받으려면 알림 권한을 허용해 주세요.",
+                            text = tr("업데이트 알림 권한 필요", "Notification permission required"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onTertiaryContainer,
                             modifier = Modifier.weight(1f)
@@ -276,7 +267,7 @@ fun AppUpdateCard(
                             onClick = onRequestNotificationPermission,
                             modifier = Modifier.testTag("update_request_notif_perm_button")
                         ) {
-                            Text("허용", fontWeight = FontWeight.Bold)
+                            Text(tr("허용", "Allow"), fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -302,7 +293,7 @@ fun AppUpdateCard(
                             tint = MaterialTheme.colorScheme.onErrorContainer
                         )
                         Text(
-                            text = "APK 덮어쓰기 설치를 위해 '알 수 없는 앱 설치' 권한이 필요합니다.",
+                            text = tr("'알 수 없는 앱 설치' 권한 필요", "Install unknown apps permission needed"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer,
                             modifier = Modifier.weight(1f)
@@ -311,7 +302,7 @@ fun AppUpdateCard(
                             onClick = onOpenUnknownSourcesSettings,
                             modifier = Modifier.testTag("update_open_install_perm_button")
                         ) {
-                            Text("설정", fontWeight = FontWeight.Bold)
+                            Text(tr("설정", "Settings"), fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -344,13 +335,16 @@ fun InstallPermissionRequiredDialog(
         },
         title = {
             Text(
-                text = "알 수 없는 앱 설치 권한 필요",
+                text = tr("앱 설치 권한 필요", "Install Permission Needed"),
                 fontWeight = FontWeight.Bold
             )
         },
         text = {
             Text(
-                text = "다운로드한 업데이트 APK 설치 화면을 열려면 Android 설정에서 '이 출처 허용'을 켜야 합니다. 허용 후 앱으로 돌아오면 바로 설치할 수 있습니다."
+                text = tr(
+                    "설정에서 '이 출처 허용'을 켠 뒤 다시 시도하세요.",
+                    "Enable 'Allow from this source' in Settings to install the update."
+                )
             )
         },
         confirmButton = {
@@ -358,7 +352,7 @@ fun InstallPermissionRequiredDialog(
                 onClick = onOpenSettings,
                 modifier = Modifier.testTag("install_perm_dialog_confirm")
             ) {
-                Text(stringResource(R.string.update_grant_install_perm))
+                Text(lStr(R.string.update_grant_install_perm))
             }
         },
         dismissButton = {
@@ -366,7 +360,7 @@ fun InstallPermissionRequiredDialog(
                 onClick = onDismiss,
                 modifier = Modifier.testTag("install_perm_dialog_dismiss")
             ) {
-                Text("나중에")
+                Text(tr("나중에", "Later"))
             }
         }
     )
@@ -390,21 +384,17 @@ fun UpdateAvailableDialog(
         },
         title = {
             Text(
-                text = "새 버전 업데이트 (v${metadata.versionName})",
+                text = tr("새 버전 v${metadata.versionName}", "Update Available (v${metadata.versionName})"),
                 fontWeight = FontWeight.Bold
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "현재 v$currentVersionName → 새 버전 v${metadata.versionName} (빌드 ${metadata.versionCode})으로 업데이트할 수 있습니다."
+            Text(
+                text = tr(
+                    "v$currentVersionName → v${metadata.versionName} (${metadata.versionCode})",
+                    "v$currentVersionName → v${metadata.versionName} (${metadata.versionCode})"
                 )
-                Text(
-                    text = "지금 업데이트를 누르면 APK를 다운로드하고 SHA-256 검증 후 설치 화면을 바로 엽니다.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            )
         },
         confirmButton = {
             Button(
@@ -417,7 +407,7 @@ fun UpdateAvailableDialog(
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("지금 업데이트", fontWeight = FontWeight.Bold)
+                Text(tr("업데이트", "Update"), fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
@@ -425,7 +415,7 @@ fun UpdateAvailableDialog(
                 onClick = onDismiss,
                 modifier = Modifier.testTag("update_dialog_dismiss")
             ) {
-                Text("나중에")
+                Text(tr("나중에", "Later"))
             }
         }
     )

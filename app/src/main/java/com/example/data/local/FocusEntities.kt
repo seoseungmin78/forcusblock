@@ -215,12 +215,28 @@ enum class AppThemeMode(val displayName: String) {
     }
 }
 
-enum class AppColorTheme(val displayName: String) {
-    COBALT("코발트 블루"),
-    EMERALD("민트 에메랄드"),
-    AMBER("앰버 골드"),
-    ROSE("로즈 크림슨"),
-    SLATE("모노 슬레이트");
+enum class AppLanguage(val tag: String, val koName: String, val enName: String) {
+    SYSTEM("system", "시스템", "System"),
+    KOREAN("ko", "한국어", "한국어"),
+    ENGLISH("en", "English", "English");
+
+    companion object {
+        fun fromStored(value: String): AppLanguage =
+            entries.firstOrNull {
+                it.name.equals(value, ignoreCase = true) || it.tag.equals(value, ignoreCase = true)
+            } ?: SYSTEM
+    }
+}
+
+enum class AppColorTheme(val displayName: String, val enDisplayName: String) {
+    COBALT("코발트 블루", "Cobalt Blue"),
+    SKY("스카이 블루", "Sky Blue"),
+    EMERALD("민트 에메랄드", "Mint Emerald"),
+    VIOLET("라벤더 바이올렛", "Lavender Violet"),
+    AMBER("앰버 골드", "Amber Gold"),
+    CORAL("코랄 오렌지", "Coral Orange"),
+    ROSE("로즈 핑크", "Rose Pink"),
+    SLATE("모노 슬레이트", "Mono Slate");
 
     companion object {
         fun fromStored(value: String): AppColorTheme =
@@ -228,13 +244,17 @@ enum class AppColorTheme(val displayName: String) {
     }
 }
 
-enum class FocusHomeTheme(val displayName: String, val subtitle: String) {
-    MIDNIGHT("미드나잇 옵시디언", "깊고 차분한 야간 집중 톤"),
-    CLEAN_LIGHT("클린 페이퍼", "밝고 산뜻한 미니멀 화이트"),
-    AURORA("오로라 코발트", "청량한 블루·민트 그라데이션"),
-    FOREST("딥 포레스트", "눈이 편안한 짙은 숲속 그린"),
-    WARM_SAND("웜 샌드", "따뜻하고 포근한 베이지 페이퍼"),
-    MONO_DARK("모노 리얼블랙", "방해 요소 없는 순수 흑백 미니멀");
+enum class FocusHomeTheme(
+    val displayName: String,
+    val subtitle: String,
+    val enDisplayName: String = displayName
+) {
+    MIDNIGHT("미드나잇 옵시디언", "깊고 차분한 야간 톤", "Midnight Obsidian"),
+    CLEAN_LIGHT("클린 페이퍼", "밝은 미니멀 화이트", "Clean Paper"),
+    AURORA("오로라 코발트", "블루·민트 그라데이션", "Aurora Cobalt"),
+    FOREST("딥 포레스트", "차분한 숲속 그린", "Deep Forest"),
+    WARM_SAND("웜 샌드", "따뜻한 베이지 페이퍼", "Warm Sand"),
+    MONO_DARK("모노 리얼블랙", "순수 흑백 미니멀", "Mono Black");
 
     companion object {
         fun fromStored(value: String): FocusHomeTheme =
@@ -258,6 +278,7 @@ data class AppPreferencesEntity(
     @PrimaryKey val id: Int = 1,
     val themeMode: String = AppThemeMode.SYSTEM.name,
     val colorTheme: String = AppColorTheme.COBALT.name,
+    val lightColorTheme: String = "",
     val focusHomeTheme: String = FocusHomeTheme.MIDNIGHT.name,
     val showBlockedInHome: Boolean = false,
     val autoCategorizeNewApps: Boolean = false,
@@ -265,13 +286,27 @@ data class AppPreferencesEntity(
     val homeBackgroundMode: String = HomeBackgroundMode.FOLLOW_APP_THEME.name,
     val homeBackgroundImagePath: String = "",
     val homeBackgroundDimAlpha: Float = 0.35f,
-    val customHomeColorHex: String = ""
+    val customHomeColorHex: String = "",
+    val appLanguage: String = AppLanguage.SYSTEM.name
 ) {
+    val parsedLanguage: AppLanguage
+        get() = AppLanguage.fromStored(appLanguage)
+
     val parsedThemeMode: AppThemeMode
         get() = AppThemeMode.fromStored(themeMode)
 
     val parsedColorTheme: AppColorTheme
         get() = AppColorTheme.fromStored(colorTheme)
+
+    val parsedLightColorTheme: AppColorTheme
+        get() = if (lightColorTheme.isBlank()) {
+            parsedColorTheme
+        } else {
+            AppColorTheme.fromStored(lightColorTheme)
+        }
+
+    fun resolvedColorTheme(darkTheme: Boolean): AppColorTheme =
+        if (darkTheme) parsedColorTheme else parsedLightColorTheme
 
     val parsedFocusHomeTheme: FocusHomeTheme
         get() = FocusHomeTheme.fromStored(focusHomeTheme)
@@ -307,9 +342,9 @@ data class HomeFolderEntity(
         get() = packageList.toSet()
 }
 
-enum class PomodoroPhase(val displayName: String) {
-    FOCUS("집중 시간"),
-    BREAK("휴식 시간");
+enum class PomodoroPhase(val displayName: String, val enDisplayName: String) {
+    FOCUS("집중 시간", "Focus"),
+    BREAK("휴식 시간", "Break");
 
     companion object {
         fun fromStored(value: String): PomodoroPhase =

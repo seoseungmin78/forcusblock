@@ -31,10 +31,13 @@ class InstalledAppsProvider(private val context: Context) {
             addCategory(Intent.CATEGORY_LAUNCHER)
         }
         val resolveInfos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
+            pm.queryIntentActivities(
+                intent,
+                PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong())
+            )
         } else {
             @Suppress("DEPRECATION")
-            pm.queryIntentActivities(intent, 0)
+            pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
         }
 
         val seen = HashSet<String>()
@@ -69,10 +72,7 @@ class InstalledAppsProvider(private val context: Context) {
             )
         }
 
-        results.sortedWith(
-            compareBy<InstalledAppInfo> { it.isSystemApp }
-                .thenBy { it.appName.lowercase() }
-        )
+        results.sortedBy { it.appName.lowercase() }
     }
 
     fun getAppLabel(packageName: String): String {

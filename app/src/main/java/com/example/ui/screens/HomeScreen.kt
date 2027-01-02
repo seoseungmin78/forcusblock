@@ -30,8 +30,9 @@ import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -82,6 +84,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.local.AppLanguage
 import com.example.data.local.AppListMode
 import com.example.data.repository.InstalledAppsProvider
 import com.example.service.FocusRuleEvaluator
@@ -93,13 +96,15 @@ import com.example.ui.components.DurationWheelTimePicker
 import com.example.ui.components.EmergencyPassCard
 import com.example.ui.components.PomodoroRoutineCard
 import com.example.ui.components.QuickSettingsTileBannerCard
-import com.example.ui.theme.CobaltLight
+import com.example.ui.i18n.formatDurationLocalized
+import com.example.ui.i18n.isEnglishUi
+import com.example.ui.i18n.lStr
+import com.example.ui.i18n.tr
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalFocusChromePalette
 import com.example.ui.theme.MintAccent
 import com.example.ui.theme.StrictAmberLight
 import com.example.ui.viewmodel.FocusUiState
-import kotlin.math.roundToInt
 
 @Composable
 fun HomeScreen(
@@ -123,6 +128,7 @@ fun HomeScreen(
     onOpenWebsiteSettings: () -> Unit,
     onToggleWebsiteGuard: (Boolean) -> Unit,
     onOpenThemeSheet: () -> Unit = {},
+    onSelectLanguage: (AppLanguage) -> Unit = {},
     onStartPomodoro: (Int, Int, Int) -> Unit = { _, _, _ -> },
     onStopPomodoro: () -> Unit = {},
     onActivateEmergencyPass: (String, String, Int) -> Unit = { _, _, _ -> },
@@ -133,6 +139,8 @@ fun HomeScreen(
     var selectedMinutes by rememberSaveable { mutableIntStateOf(30) }
     var showQuickAppPicker by rememberSaveable { mutableStateOf(false) }
     var showGlobalAllowPicker by rememberSaveable { mutableStateOf(false) }
+    var showLanguageDialog by rememberSaveable { mutableStateOf(false) }
+    val isEn = isEnglishUi()
 
     val quickMode = uiState.quickBlock.parsedListMode
     val selectedPackages = uiState.quickBlock.selectedPackages
@@ -171,21 +179,15 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.app_name),
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = stringResource(R.string.home_subtitle),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Text(
+                        text = lStr(R.string.app_name),
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         if (uiState.isStrictModeLocked) {
                             Surface(
@@ -204,12 +206,12 @@ fun HomeScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Lock,
-                                        contentDescription = "엄격 모드 활성",
+                                        contentDescription = tr("엄격 모드 활성", "Strict Mode Active"),
                                         tint = MaterialTheme.colorScheme.onTertiaryContainer,
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Text(
-                                        text = "잠금",
+                                        text = tr("잠금", "Locked"),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onTertiaryContainer,
                                         fontWeight = FontWeight.Bold
@@ -218,48 +220,30 @@ fun HomeScreen(
                             }
                         }
                         IconButton(
+                            onClick = { showLanguageDialog = true },
+                            modifier = Modifier.testTag("home_header_language_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Language,
+                                contentDescription = tr("언어 선택", "Select Language"),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(
                             onClick = onOpenThemeSheet,
                             modifier = Modifier.testTag("home_header_theme_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Palette,
-                                contentDescription = "앱 테마 및 다크 모드 설정",
+                                contentDescription = tr("테마 및 배경 설정", "Theme & Wallpaper"),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                        }
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            shape = RoundedCornerShape(999.dp),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(999.dp))
-                                .clickable(onClick = onOpenFocusLauncher)
-                                .testTag("home_header_open_launcher_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.GridView,
-                                    contentDescription = "포커스 앱 런처 열기",
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "앱 런처",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
                         }
                     }
                 }
             }
 
-            // Top Permission Required Banner (shown above fold whenever blocking cannot run yet)
+            // Top Permission Required Banner (shown only when blocking cannot run yet)
             if (!uiState.permissionStatus.canBlockReliably) {
                 item {
                     Card(
@@ -283,28 +267,22 @@ fun HomeScreen(
                                 imageVector = Icons.Rounded.WarningAmber,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(26.dp)
+                                modifier = Modifier.size(24.dp)
                             )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "차단 권한이 꺼져 있어 앱이 열립니다",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onErrorContainer
-                                )
-                                Text(
-                                    text = "사용 정보 접근과 다른 앱 위에 표시 권한을 허용해야 차단이 작동합니다.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
-                                )
-                            }
+                            Text(
+                                text = tr("차단 권한이 필요합니다", "Blocking permissions required"),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.weight(1f)
+                            )
                             Button(
                                 onClick = onOpenPermissionDialog,
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.testTag("home_top_permission_button")
                             ) {
-                                Text("권한 허용")
+                                Text(tr("허용", "Allow"))
                             }
                         }
                     }
@@ -332,25 +310,25 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     SummaryMetricTile(
-                        title = stringResource(R.string.summary_blocked_today),
-                        value = "${uiState.todayBlockedAttempts}회",
+                        title = lStr(R.string.summary_blocked_today),
+                        value = if (isEn) "${uiState.todayBlockedAttempts}" else "${uiState.todayBlockedAttempts}회",
                         icon = Icons.Rounded.Shield,
                         tint = MaterialTheme.colorScheme.secondary,
                         modifier = Modifier.weight(1f)
                     )
                     SummaryMetricTile(
-                        title = stringResource(R.string.summary_active_rules),
-                        value = "${uiState.activeRulesCount}개",
+                        title = lStr(R.string.summary_active_rules),
+                        value = if (isEn) "${uiState.activeRulesCount}" else "${uiState.activeRulesCount}개",
                         icon = Icons.Rounded.Bolt,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.weight(1f)
                     )
                     SummaryMetricTile(
-                        title = stringResource(R.string.summary_screen_time),
+                        title = lStr(R.string.summary_screen_time),
                         value = if (uiState.permissionStatus.usageAccessGranted) {
-                            FocusRuleEvaluator.formatKoreanDuration(uiState.totalTodayScreenTimeMillis)
+                            formatDurationLocalized(uiState.totalTodayScreenTimeMillis, isEn)
                         } else {
-                            stringResource(R.string.summary_permission_needed)
+                            lStr(R.string.summary_permission_needed)
                         },
                         icon = Icons.Rounded.BarChart,
                         tint = MaterialTheme.colorScheme.tertiary,
@@ -389,7 +367,7 @@ fun HomeScreen(
                 )
             }
 
-            // Strict Mode Integrated Card (moved into Home so Earphone Alarm has its own bottom tab)
+            // Strict Mode Card (clean clickable row, no redundant nested button)
             item {
                 Card(
                     shape = RoundedCornerShape(22.dp),
@@ -409,13 +387,13 @@ fun HomeScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(18.dp),
+                            .padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(42.dp)
+                                .size(40.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(
                                     if (uiState.isStrictModeLocked) {
@@ -434,42 +412,37 @@ fun HomeScreen(
                                 } else {
                                     MaterialTheme.colorScheme.onTertiaryContainer
                                 },
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = if (uiState.isStrictModeLocked) {
-                                    "엄격 모드 잠금 중 · ${FocusRuleEvaluator.formatDurationHms(uiState.strictModeRemainingMillis)}"
+                                    "${lStr(R.string.strict_title)} · ${FocusRuleEvaluator.formatDurationHms(uiState.strictModeRemainingMillis)}"
                                 } else {
-                                    "엄격 모드 (중도 해제 잠금)"
+                                    lStr(R.string.strict_title)
                                 },
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
-                            Text(
-                                text = if (uiState.isStrictModeLocked) {
-                                    "타이머가 끝날 때까지 활성 차단 규칙과 빠른 차단을 해제할 수 없습니다"
-                                } else {
-                                    "유혹에 흔들리지 않도록 설정 변경과 중도 종료를 잠급니다"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            if (uiState.isStrictModeLocked) {
+                                Text(
+                                    text = tr("잠금 해제 전까지 변경 불가", "Locked until timer ends"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
-                        OutlinedButton(
-                            onClick = onOpenStrictMode,
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            modifier = Modifier.testTag("home_open_strict_mode_button")
-                        ) {
-                            Text(if (uiState.isStrictModeLocked) "상태" else "설정")
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
 
-            // Optional One UI-style Focus Home Launcher Card
+            // Default Home Launcher Opt-In Card (compact, no redundant launcher button)
             item {
                 Card(
                     shape = RoundedCornerShape(22.dp),
@@ -478,12 +451,13 @@ fun HomeScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Box(
                                 modifier = Modifier
@@ -493,63 +467,18 @@ fun HomeScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.GridView,
+                                    imageVector = Icons.Rounded.Home,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(22.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "포커스 홈 런처 (차단 앱 어둡게 보기)",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = "설치된 모든 앱을 홈 화면처럼 띄우고 차단 중인 앱은 절전 모드처럼 어둡게 잠금 표시합니다",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        Button(
-                            onClick = onOpenFocusLauncher,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("home_open_focus_launcher_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.GridView,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "포커스 앱 런처 열기 (전체 앱 보기)",
-                                fontWeight = FontWeight.Bold
+                                text = tr("기본 홈 화면(런처)으로 사용", "Use as Default Home Launcher"),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
                             )
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "기본 홈 화면(런처)으로 선택 허용",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Text(
-                                    text = "켜면 휴대폰 홈 버튼의 기본 홈 앱으로 '포커스블록 홈'을 선택할 수 있습니다",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
                             Switch(
                                 checked = uiState.isHomeLauncherAliasEnabled,
                                 onCheckedChange = onToggleHomeLauncherAlias,
@@ -571,7 +500,7 @@ fun HomeScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("기본 홈 앱 설정 열기 (One UI ↔ 포커스블록 홈)")
+                                Text(tr("기본 홈 앱 설정 열기", "Open Default Home Settings"))
                             }
                         }
                     }
@@ -612,9 +541,9 @@ fun HomeScreen(
                                 )
                                 Text(
                                     text = if (isAllowlist) {
-                                        stringResource(R.string.quick_block_allowlist_title)
+                                        lStr(R.string.quick_block_allowlist_title)
                                     } else {
-                                        stringResource(R.string.quick_block_apps_title)
+                                        lStr(R.string.quick_block_apps_title)
                                     },
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold
@@ -627,12 +556,12 @@ fun HomeScreen(
                                 Text(
                                     text = if (selectedPackages.isEmpty()) {
                                         if (isAllowlist) {
-                                            stringResource(R.string.quick_block_select_allowed_apps)
+                                            lStr(R.string.quick_block_select_allowed_apps)
                                         } else {
-                                            stringResource(R.string.quick_block_select_apps)
+                                            lStr(R.string.quick_block_select_apps)
                                         }
                                     } else {
-                                        "${stringResource(R.string.quick_block_edit_apps)} (${selectedPackages.size})"
+                                        "${lStr(R.string.quick_block_edit_apps)} (${selectedPackages.size})"
                                     }
                                 )
                             }
@@ -655,7 +584,7 @@ fun HomeScreen(
                                 },
                                 label = {
                                     Text(
-                                        text = stringResource(R.string.list_mode_blocklist),
+                                        text = lStr(R.string.list_mode_blocklist),
                                         maxLines = 1
                                     )
                                 },
@@ -675,7 +604,7 @@ fun HomeScreen(
                                 },
                                 label = {
                                     Text(
-                                        text = stringResource(R.string.list_mode_allowlist),
+                                        text = lStr(R.string.list_mode_allowlist),
                                         maxLines = 1
                                     )
                                 },
@@ -719,9 +648,9 @@ fun HomeScreen(
                                     )
                                     Text(
                                         text = if (isAllowlist) {
-                                            stringResource(R.string.quick_block_allowlist_empty)
+                                            lStr(R.string.quick_block_allowlist_empty)
                                         } else {
-                                            stringResource(R.string.quick_block_no_apps_selected)
+                                            lStr(R.string.quick_block_no_apps_selected)
                                         },
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -794,7 +723,7 @@ fun HomeScreen(
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Text(
-                                    text = stringResource(R.string.global_allowlist_title),
+                                    text = lStr(R.string.global_allowlist_title),
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
@@ -803,7 +732,7 @@ fun HomeScreen(
                                 if (isGlobalLocked) {
                                     Icon(
                                         imageVector = Icons.Rounded.Lock,
-                                        contentDescription = "엄격 모드 잠김",
+                                        contentDescription = tr("엄격 모드 잠김", "Locked by Strict Mode"),
                                         tint = MaterialTheme.colorScheme.tertiary,
                                         modifier = Modifier.size(16.dp)
                                     )
@@ -820,16 +749,10 @@ fun HomeScreen(
                                 modifier = Modifier.testTag("home_edit_global_allowlist_button")
                             ) {
                                 Text(
-                                    text = "${stringResource(R.string.global_allowlist_edit)} (${globalAllowedPackages.size})"
+                                    text = "${lStr(R.string.global_allowlist_edit)} (${globalAllowedPackages.size})"
                                 )
                             }
                         }
-
-                        Text(
-                            text = stringResource(R.string.global_allowlist_desc),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
 
                         if (globalAllowedModels.isEmpty()) {
                             Surface(
@@ -846,7 +769,7 @@ fun HomeScreen(
                                     }
                             ) {
                                 Text(
-                                    text = stringResource(R.string.global_allowlist_empty),
+                                    text = lStr(R.string.global_allowlist_empty),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(14.dp)
@@ -883,12 +806,11 @@ fun HomeScreen(
                 }
             }
 
-            // Website Blocking Settings Card (placed at bottom of Quick Block tab)
+            // Website Blocking Settings Card (clean clickable card + toggle, no redundant giant button)
             item {
                 val webConfig = uiState.websiteGuardConfig
                 val enabledSitesCount = uiState.blockedWebsites.count { it.isEnabled }
                 val totalSitesCount = uiState.blockedWebsites.size
-                val isDnsRunning = uiState.permissionStatus.dnsVpnRunning
                 Card(
                     shape = RoundedCornerShape(22.dp),
                     colors = CardDefaults.cardColors(
@@ -904,105 +826,86 @@ fun HomeScreen(
                         .clickable(onClick = onOpenWebsiteSettings)
                         .testTag("home_website_settings_card")
                 ) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(42.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(
-                                        if (webConfig.isEnabled) {
-                                            MaterialTheme.colorScheme.secondary
-                                        } else {
-                                            MaterialTheme.colorScheme.primaryContainer
-                                        }
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Public,
-                                    contentDescription = null,
-                                    tint = if (webConfig.isEnabled) {
-                                        MaterialTheme.colorScheme.onSecondary
-                                    } else {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    },
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "웹차단 기능 설정",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = if (webConfig.isEnabled) {
-                                        val vpnLabel = if (isDnsRunning) "DNS 방화벽 가동 중" else "브라우저 감시 활성"
-                                        "$vpnLabel · ${enabledSitesCount}개 사이트 차단 중"
-                                    } else {
-                                        "등록된 사이트 ${totalSitesCount}개 · TOP 300 목록 및 우회 접속 차단"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Switch(
-                                checked = webConfig.isEnabled,
-                                onCheckedChange = onToggleWebsiteGuard,
-                                modifier = Modifier.testTag("home_website_guard_switch")
-                            )
-                        }
-
-                        OutlinedButton(
-                            onClick = onOpenWebsiteSettings,
-                            shape = RoundedCornerShape(14.dp),
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("home_open_website_settings_button")
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (webConfig.isEnabled) {
+                                        MaterialTheme.colorScheme.secondary
+                                    } else {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    }
+                                ),
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Public,
                                 contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "웹차단 사이트 · 우회 차단 설정 열기",
-                                fontWeight = FontWeight.SemiBold
+                                tint = if (webConfig.isEnabled) {
+                                    MaterialTheme.colorScheme.onSecondary
+                                } else {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                },
+                                modifier = Modifier.size(20.dp)
                             )
                         }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = tr("웹사이트 차단", "Website Blocking"),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (webConfig.isEnabled) {
+                                    tr("${enabledSitesCount}개 차단 중", "$enabledSitesCount active")
+                                } else {
+                                    tr("등록 ${totalSitesCount}개", "$totalSitesCount sites")
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = webConfig.isEnabled,
+                            onCheckedChange = onToggleWebsiteGuard,
+                            modifier = Modifier.testTag("home_website_guard_switch")
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
 
-            // Permissions & Dual-Engine Diagnostics Card
-            item {
-                PermissionReadinessCard(
-                    accessibilityEnabled = uiState.permissionStatus.accessibilityEnabled,
-                    accessibilityConnected = uiState.permissionStatus.accessibilityServiceConnected,
-                    usageAccessGranted = uiState.permissionStatus.usageAccessGranted,
-                    overlayGranted = uiState.permissionStatus.overlayGranted,
-                    notificationsGranted = uiState.permissionStatus.notificationsGranted,
-                    guardServiceRunning = uiState.permissionStatus.guardServiceRunning,
-                    lastDetectedLabel = uiState.lastDetectedPackage?.let { appsProvider.getAppLabel(it) },
-                    lastEngineSource = uiState.lastEngineSource,
-                    lastOverlayError = uiState.lastOverlayError,
-                    onOpenAccessibilitySettings = onOpenAccessibilitySettings,
-                    onOpenUsageAccessSettings = onOpenUsageAccessSettings,
-                    onOpenOverlayPermissionSettings = onOpenOverlayPermissionSettings,
-                    onRequestNotificationPermission = onRequestNotificationPermission,
-                    onOpenPermissionDialog = onOpenPermissionDialog,
-                    onRunOverlaySelfTest = onRunOverlaySelfTest
-                )
+            // Show Permissions Card ONLY when at least one permission is missing (no debug buttons!)
+            val allPermsGranted = uiState.permissionStatus.usageAccessGranted &&
+                uiState.permissionStatus.overlayGranted &&
+                uiState.permissionStatus.notificationsGranted &&
+                uiState.permissionStatus.accessibilityServiceConnected
+            if (!allPermsGranted) {
+                item {
+                    PermissionReadinessCard(
+                        accessibilityEnabled = uiState.permissionStatus.accessibilityEnabled,
+                        accessibilityConnected = uiState.permissionStatus.accessibilityServiceConnected,
+                        usageAccessGranted = uiState.permissionStatus.usageAccessGranted,
+                        overlayGranted = uiState.permissionStatus.overlayGranted,
+                        notificationsGranted = uiState.permissionStatus.notificationsGranted,
+                        onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+                        onOpenUsageAccessSettings = onOpenUsageAccessSettings,
+                        onOpenOverlayPermissionSettings = onOpenOverlayPermissionSettings,
+                        onRequestNotificationPermission = onRequestNotificationPermission
+                    )
+                }
             }
 
             item { Spacer(modifier = Modifier.height(12.dp)) }
@@ -1040,6 +943,80 @@ fun HomeScreen(
             onConfirm = { newSelection ->
                 onUpdateGlobalAllowlist(newSelection)
                 showGlobalAllowPicker = false
+            }
+        )
+    }
+
+    if (showLanguageDialog) {
+        val currentLang = uiState.appPreferences.parsedLanguage
+        AlertDialog(
+            onDismissRequest = { showLanguageDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.Language,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            title = { Text(tr("언어 선택", "Select Language"), fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AppLanguage.entries.forEach { lang ->
+                        val selected = currentLang == lang
+                        Surface(
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    onSelectLanguage(lang)
+                                    showLanguageDialog = false
+                                }
+                                .testTag("language_dialog_${lang.name.lowercase()}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (lang == AppLanguage.SYSTEM) {
+                                        tr("시스템 기본", "System Default")
+                                    } else {
+                                        lang.koName
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    }
+                                )
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLanguageDialog = false }) {
+                    Text(tr("닫기", "Close"))
+                }
             }
         )
     }
@@ -1126,10 +1103,10 @@ private fun QuickBlockHeroCard(
                         )
                         Text(
                             text = when {
-                                isRunning && isAllowlist -> "허용 목록 집중 차단 실행 중"
-                                isRunning -> stringResource(R.string.quick_block_active_badge)
-                                isAllowlist -> "허용 목록 모드 · 예외 외 전체 차단"
-                                else -> stringResource(R.string.quick_block_ready_badge)
+                                isRunning && isAllowlist -> tr("허용 목록 집중 중", "Allowlist Active")
+                                isRunning -> lStr(R.string.quick_block_active_badge)
+                                isAllowlist -> tr("허용 외 전체 차단", "Allowlist Mode")
+                                else -> lStr(R.string.quick_block_ready_badge)
                             },
                             style = MaterialTheme.typography.labelLarge,
                             color = if (isRunning || isAllowlist) MintAccent else Color.White
@@ -1137,6 +1114,7 @@ private fun QuickBlockHeroCard(
                     }
                 }
 
+                val isEn = isEnglishUi()
                 if (isRunning) {
                     CountdownArcGauge(
                         progress = uiState.quickBlockProgress,
@@ -1157,9 +1135,9 @@ private fun QuickBlockHeroCard(
                             )
                             Text(
                                 text = if (isAllowlist) {
-                                    "허용 외 전체 차단 중"
+                                    tr("허용 외 전체 차단 중", "Blocking non-allowed apps")
                                 } else {
-                                    "${selectedAppsCount}개 앱 보호 중"
+                                    tr("${selectedAppsCount}개 앱 차단 중", "$selectedAppsCount apps blocked")
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MintAccent
@@ -1190,9 +1168,9 @@ private fun QuickBlockHeroCard(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = if (lockedByStrict) {
-                                stringResource(R.string.quick_block_locked_by_strict)
+                                lStr(R.string.quick_block_locked_by_strict)
                             } else {
-                                stringResource(R.string.quick_block_stop)
+                                lStr(R.string.quick_block_stop)
                             },
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
@@ -1201,7 +1179,7 @@ private fun QuickBlockHeroCard(
                 } else {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            text = FocusRuleEvaluator.formatKoreanDuration(selectedMinutes * 60_000L),
+                            text = formatDurationLocalized(selectedMinutes * 60_000L, isEn),
                             style = MaterialTheme.typography.displayLarge.copy(
                                 fontFamily = JetBrainsMonoFamily,
                                 fontWeight = FontWeight.Bold
@@ -1209,7 +1187,7 @@ private fun QuickBlockHeroCard(
                             color = Color.White
                         )
                         Text(
-                            text = stringResource(R.string.quick_block_duration_title),
+                            text = lStr(R.string.quick_block_duration_title),
                             style = MaterialTheme.typography.bodySmall,
                             color = Color.White.copy(alpha = 0.7f)
                         )
@@ -1221,7 +1199,11 @@ private fun QuickBlockHeroCard(
                     ) {
                         presets.forEach { mins ->
                             val isPicked = selectedMinutes == mins
-                            val label = if (mins >= 60) "${mins / 60}시간" else "${mins}분"
+                            val label = if (isEn) {
+                                if (mins >= 60) "${mins / 60}h" else "${mins}m"
+                            } else {
+                                if (mins >= 60) "${mins / 60}시간" else "${mins}분"
+                            }
                             FilterChip(
                                 selected = isPicked,
                                 onClick = { onSelectMinutes(mins) },
@@ -1289,7 +1271,7 @@ private fun QuickBlockHeroCard(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = stringResource(R.string.quick_block_select_apps),
+                                    text = lStr(R.string.quick_block_select_apps),
                                     color = Color.White,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -1297,12 +1279,15 @@ private fun QuickBlockHeroCard(
                         } else {
                             val buttonLabel = if (isAllowlist) {
                                 if (selectedAppsCount > 0) {
-                                    "빠른 차단 시작 (허용 ${selectedAppsCount}개 외 전체)"
+                                    tr(
+                                        "빠른 차단 시작 (허용 ${selectedAppsCount}개 외)",
+                                        "Start Block (Allow $selectedAppsCount)"
+                                    )
                                 } else {
-                                    "빠른 차단 시작 (공통 예외 외 전체)"
+                                    tr("빠른 차단 시작 (예외 외 전체)", "Start Block (Exceptions Only)")
                                 }
                             } else {
-                                "${stringResource(R.string.quick_block_start)} (${selectedAppsCount}개 앱)"
+                                "${lStr(R.string.quick_block_start)} (${if (isEn) "$selectedAppsCount" else "${selectedAppsCount}개"})"
                             }
                             Button(
                                 onClick = onStart,
@@ -1393,160 +1378,88 @@ private fun PermissionReadinessCard(
     usageAccessGranted: Boolean,
     overlayGranted: Boolean,
     notificationsGranted: Boolean,
-    guardServiceRunning: Boolean,
-    lastDetectedLabel: String?,
-    lastEngineSource: String?,
-    lastOverlayError: String?,
     onOpenAccessibilitySettings: () -> Unit,
     onOpenUsageAccessSettings: () -> Unit,
     onOpenOverlayPermissionSettings: () -> Unit,
-    onRequestNotificationPermission: () -> Unit,
-    onOpenPermissionDialog: () -> Unit,
-    onRunOverlaySelfTest: () -> Unit
+    onRequestNotificationPermission: () -> Unit
 ) {
-    val coreReady = (usageAccessGranted && overlayGranted) || accessibilityConnected
-    val allGranted = usageAccessGranted && overlayGranted && notificationsGranted && accessibilityConnected
-
     Card(
         shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (coreReady) {
-                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
-            } else {
-                MaterialTheme.colorScheme.surface
-            }
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (coreReady) 0.dp else 1.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
             modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = if (coreReady) Icons.Rounded.CheckCircle else Icons.Rounded.Shield,
-                        contentDescription = null,
-                        tint = if (coreReady) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
-                    )
-                    Column {
-                        Text(
-                            text = if (coreReady) {
-                                "실시간 차단 엔진 준비 완료"
-                            } else {
-                                stringResource(R.string.perm_section_title)
-                            },
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        val engineSummary = buildString {
-                            append(if (guardServiceRunning) "포그라운드 감시 ON" else "포그라운드 대기")
-                            append(" · ")
-                            append(if (accessibilityConnected) "접근성 ON" else "접근성 선택")
-                            if (!lastDetectedLabel.isNullOrBlank()) {
-                                append(" · 최근: $lastDetectedLabel")
-                                if (!lastEngineSource.isNullOrBlank()) {
-                                    append("($lastEngineSource)")
-                                }
-                            }
-                        }
-                        Text(
-                            text = engineSummary,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
-            if (!lastOverlayError.isNullOrBlank()) {
+                Icon(
+                    imageVector = Icons.Rounded.Shield,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
                 Text(
-                    text = "오버레이 진단: $lastOverlayError",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
+                    text = lStr(R.string.perm_section_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
                 )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedButton(
-                    onClick = onRunOverlaySelfTest,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("home_self_test_overlay_button")
-                ) {
-                    Text("차단막 즉시 테스트", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                OutlinedButton(
-                    onClick = onOpenPermissionDialog,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("home_open_perm_dialog_button")
-                ) {
-                    Text("권한 마법사 열기", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+            if (!usageAccessGranted) {
+                PermissionRowItem(
+                    icon = Icons.Rounded.BarChart,
+                    title = lStr(R.string.perm_usage_title),
+                    description = lStr(R.string.perm_usage_desc),
+                    granted = false,
+                    grantedLabel = lStr(R.string.perm_granted),
+                    actionLabel = lStr(R.string.perm_action_enable),
+                    testTag = "perm_usage_button",
+                    onEnableClick = onOpenUsageAccessSettings
+                )
             }
-
-            AnimatedVisibility(visible = !allGranted) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PermissionRowItem(
-                        icon = Icons.Rounded.BarChart,
-                        title = "1. ${stringResource(R.string.perm_usage_title)} (필수)",
-                        description = stringResource(R.string.perm_usage_desc),
-                        granted = usageAccessGranted,
-                        grantedLabel = stringResource(R.string.perm_granted),
-                        actionLabel = stringResource(R.string.perm_action_enable),
-                        testTag = "perm_usage_button",
-                        onEnableClick = onOpenUsageAccessSettings
-                    )
-                    PermissionRowItem(
-                        icon = Icons.Rounded.Layers,
-                        title = "2. 다른 앱 위에 표시 (필수)",
-                        description = "차단된 앱이 실행될 때 즉시 차단막 화면으로 덮어씁니다",
-                        granted = overlayGranted,
-                        grantedLabel = stringResource(R.string.perm_granted),
-                        actionLabel = stringResource(R.string.perm_action_enable),
-                        testTag = "perm_overlay_button",
-                        onEnableClick = onOpenOverlayPermissionSettings
-                    )
-                    PermissionRowItem(
-                        icon = Icons.Rounded.NotificationsActive,
-                        title = "3. ${stringResource(R.string.perm_notification_title)}",
-                        description = stringResource(R.string.perm_notification_desc),
-                        granted = notificationsGranted,
-                        grantedLabel = stringResource(R.string.perm_granted),
-                        actionLabel = stringResource(R.string.perm_action_enable),
-                        testTag = "perm_notification_button",
-                        onEnableClick = onRequestNotificationPermission
-                    )
-                    PermissionRowItem(
-                        icon = Icons.Rounded.AccessibilityNew,
-                        title = "4. ${stringResource(R.string.perm_accessibility_title)} (속도 강화)",
-                        description = when {
-                            accessibilityConnected -> "초고속 감지 및 즉시 홈 복귀가 활성화되었습니다"
-                            accessibilityEnabled -> "설정은 켜져 있으나 대기 중입니다. 접근성에서 껐다 다시 켜 주세요."
-                            else -> "선택 사항 · 켜면 0.05초 내 즉시 차단합니다 (제한된 설정 시 앱 정보 → ⋮ → 제한된 설정 허용)"
-                        },
-                        granted = accessibilityConnected,
-                        grantedLabel = "감시 중",
-                        actionLabel = if (accessibilityEnabled) "재연결" else stringResource(R.string.perm_action_enable),
-                        testTag = "perm_accessibility_button",
-                        onEnableClick = onOpenAccessibilitySettings
-                    )
-                }
+            if (!overlayGranted) {
+                PermissionRowItem(
+                    icon = Icons.Rounded.Layers,
+                    title = tr("다른 앱 위에 표시", "Display Over Other Apps"),
+                    description = tr("차단 화면 표시에 필요", "Required to show block screen"),
+                    granted = false,
+                    grantedLabel = lStr(R.string.perm_granted),
+                    actionLabel = lStr(R.string.perm_action_enable),
+                    testTag = "perm_overlay_button",
+                    onEnableClick = onOpenOverlayPermissionSettings
+                )
+            }
+            if (!notificationsGranted) {
+                PermissionRowItem(
+                    icon = Icons.Rounded.NotificationsActive,
+                    title = lStr(R.string.perm_notification_title),
+                    description = lStr(R.string.perm_notification_desc),
+                    granted = false,
+                    grantedLabel = lStr(R.string.perm_granted),
+                    actionLabel = lStr(R.string.perm_action_enable),
+                    testTag = "perm_notification_button",
+                    onEnableClick = onRequestNotificationPermission
+                )
+            }
+            if (!accessibilityConnected) {
+                PermissionRowItem(
+                    icon = Icons.Rounded.AccessibilityNew,
+                    title = lStr(R.string.perm_accessibility_title),
+                    description = if (accessibilityEnabled) {
+                        tr("접근성에서 껐다 다시 켜 주세요", "Toggle off and back on in Accessibility")
+                    } else {
+                        lStr(R.string.perm_accessibility_desc)
+                    },
+                    granted = false,
+                    grantedLabel = lStr(R.string.perm_granted),
+                    actionLabel = if (accessibilityEnabled) tr("재연결", "Retry") else lStr(R.string.perm_action_enable),
+                    testTag = "perm_accessibility_button",
+                    onEnableClick = onOpenAccessibilitySettings
+                )
             }
         }
     }

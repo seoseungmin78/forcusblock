@@ -147,6 +147,24 @@ private fun accentPaletteFor(theme: AppColorTheme): AccentPalette = when (theme)
         previewSwatch = CobaltPrimary
     )
 
+    AppColorTheme.SKY -> AccentPalette(
+        lightPrimary = Color(0xFF0284C7),
+        lightOnPrimary = Color.White,
+        lightPrimaryContainer = Color(0xFFD9F0FF),
+        lightOnPrimaryContainer = Color(0xFF083A5E),
+        lightSecondary = Color(0xFF0EA5E9),
+        lightSecondaryContainer = Color(0xFFE0F2FE),
+        lightOnSecondaryContainer = Color(0xFF075985),
+        darkPrimary = Color(0xFF38BDF8),
+        darkOnPrimary = Color(0xFF042235),
+        darkPrimaryContainer = Color(0xFF0C3C5E),
+        darkOnPrimaryContainer = Color(0xFFD9F0FF),
+        darkSecondary = Color(0xFF7DD3FC),
+        darkSecondaryContainer = Color(0xFF0C334D),
+        darkOnSecondaryContainer = Color(0xFFE0F2FE),
+        previewSwatch = Color(0xFF0284C7)
+    )
+
     AppColorTheme.EMERALD -> AccentPalette(
         lightPrimary = Color(0xFF0D9488),
         lightOnPrimary = Color.White,
@@ -165,6 +183,24 @@ private fun accentPaletteFor(theme: AppColorTheme): AccentPalette = when (theme)
         previewSwatch = Color(0xFF0D9488)
     )
 
+    AppColorTheme.VIOLET -> AccentPalette(
+        lightPrimary = Color(0xFF7C3AED),
+        lightOnPrimary = Color.White,
+        lightPrimaryContainer = Color(0xFFEDE9FE),
+        lightOnPrimaryContainer = Color(0xFF3B0764),
+        lightSecondary = Color(0xFF6D28D9),
+        lightSecondaryContainer = Color(0xFFF3E8FF),
+        lightOnSecondaryContainer = Color(0xFF4C1D95),
+        darkPrimary = Color(0xFFA78BFA),
+        darkOnPrimary = Color(0xFF230E4E),
+        darkPrimaryContainer = Color(0xFF3B1E78),
+        darkOnPrimaryContainer = Color(0xFFEDE9FE),
+        darkSecondary = Color(0xFFC4B5FD),
+        darkSecondaryContainer = Color(0xFF2E1A5C),
+        darkOnSecondaryContainer = Color(0xFFF3E8FF),
+        previewSwatch = Color(0xFF7C3AED)
+    )
+
     AppColorTheme.AMBER -> AccentPalette(
         lightPrimary = Color(0xFFD97706),
         lightOnPrimary = Color.White,
@@ -181,6 +217,24 @@ private fun accentPaletteFor(theme: AppColorTheme): AccentPalette = when (theme)
         darkSecondaryContainer = Color(0xFF3E2908),
         darkOnSecondaryContainer = Color(0xFFFDE68A),
         previewSwatch = Color(0xFFD97706)
+    )
+
+    AppColorTheme.CORAL -> AccentPalette(
+        lightPrimary = Color(0xFFEA580C),
+        lightOnPrimary = Color.White,
+        lightPrimaryContainer = Color(0xFFFFEDD5),
+        lightOnPrimaryContainer = Color(0xFF7C2D12),
+        lightSecondary = Color(0xFFC2410C),
+        lightSecondaryContainer = Color(0xFFFED7AA),
+        lightOnSecondaryContainer = Color(0xFF7C2D12),
+        darkPrimary = Color(0xFFFB923C),
+        darkOnPrimary = Color(0xFF3A1303),
+        darkPrimaryContainer = Color(0xFF5C230B),
+        darkOnPrimaryContainer = Color(0xFFFFEDD5),
+        darkSecondary = Color(0xFFFDBA74),
+        darkSecondaryContainer = Color(0xFF4A1D0A),
+        darkOnSecondaryContainer = Color(0xFFFED7AA),
+        previewSwatch = Color(0xFFEA580C)
     )
 
     AppColorTheme.ROSE -> AccentPalette(
@@ -326,8 +380,47 @@ private fun darkSurfaceForHomeTheme(homeTheme: FocusHomeTheme): SurfacePalette =
 
 private fun darkSurfaceForColorTheme(colorTheme: AppColorTheme): SurfacePalette = when (colorTheme) {
     AppColorTheme.COBALT -> darkSurfaceForHomeTheme(FocusHomeTheme.MIDNIGHT)
+    AppColorTheme.SKY -> darkSurfaceForHomeTheme(FocusHomeTheme.AURORA)
     AppColorTheme.EMERALD -> darkSurfaceForHomeTheme(FocusHomeTheme.FOREST)
+    AppColorTheme.VIOLET -> SurfacePalette(
+        background = Color(0xFF0F0A1D),
+        surface = Color(0xFF18112D),
+        surfaceVariant = Color(0xFF251B42),
+        surfaceContainerLowest = Color(0xFF0A0614),
+        surfaceContainerLow = Color(0xFF140E26),
+        surfaceContainer = Color(0xFF1C1434),
+        surfaceContainerHigh = Color(0xFF261C45),
+        surfaceContainerHighest = Color(0xFF322559),
+        onBackground = Color(0xFFF5F3FF),
+        onSurface = Color(0xFFF5F3FF),
+        onSurfaceVariant = Color(0xFFC4B5FD),
+        outline = Color(0xFF4C397A),
+        outlineVariant = Color(0xFF342659),
+        heroContainer = Color(0xFF150E29),
+        heroGradientStart = Color(0xFF301C61),
+        heroGradientEnd = Color(0xFF110A21),
+        navBarContainer = Color(0xFF150F28)
+    )
     AppColorTheme.AMBER -> darkSurfaceForHomeTheme(FocusHomeTheme.WARM_SAND)
+    AppColorTheme.CORAL -> SurfacePalette(
+        background = Color(0xFF180E0A),
+        surface = Color(0xFF261610),
+        surfaceVariant = Color(0xFF382118),
+        surfaceContainerLowest = Color(0xFF110906),
+        surfaceContainerLow = Color(0xFF1F120D),
+        surfaceContainer = Color(0xFF2A1811),
+        surfaceContainerHigh = Color(0xFF382017),
+        surfaceContainerHighest = Color(0xFF4A2B1F),
+        onBackground = Color(0xFFFFF7ED),
+        onSurface = Color(0xFFFFF7ED),
+        onSurfaceVariant = Color(0xFFFDBA74),
+        outline = Color(0xFF6B3923),
+        outlineVariant = Color(0xFF4D2818),
+        heroContainer = Color(0xFF22120C),
+        heroGradientStart = Color(0xFF4C2211),
+        heroGradientEnd = Color(0xFF1A0E09),
+        navBarContainer = Color(0xFF21130E)
+    )
     AppColorTheme.SLATE -> darkSurfaceForHomeTheme(FocusHomeTheme.MONO_DARK)
     AppColorTheme.ROSE -> SurfacePalette(
         background = Color(0xFF160B11),
@@ -453,10 +546,81 @@ private fun lightSurfaceForHomeTheme(homeTheme: FocusHomeTheme): SurfacePalette 
 }
 
 private fun lightSurfaceForColorTheme(colorTheme: AppColorTheme): SurfacePalette = when (colorTheme) {
-    AppColorTheme.COBALT -> lightSurfaceForHomeTheme(FocusHomeTheme.CLEAN_LIGHT)
-    AppColorTheme.EMERALD -> lightSurfaceForHomeTheme(FocusHomeTheme.FOREST)
-    AppColorTheme.AMBER -> lightSurfaceForHomeTheme(FocusHomeTheme.WARM_SAND)
-    AppColorTheme.SLATE -> lightSurfaceForHomeTheme(FocusHomeTheme.MONO_DARK)
+    AppColorTheme.COBALT -> lightSurfaceForHomeTheme(FocusHomeTheme.CLEAN_LIGHT).copy(
+        heroContainer = Color(0xFF1D4ED8),
+        heroGradientStart = Color(0xFF2558FF),
+        heroGradientEnd = Color(0xFF17359E),
+        navBarContainer = Color(0xFFF6F9FF)
+    )
+
+    AppColorTheme.SKY -> lightSurfaceForHomeTheme(FocusHomeTheme.AURORA).copy(
+        heroContainer = Color(0xFF0369A1),
+        heroGradientStart = Color(0xFF0284C7),
+        heroGradientEnd = Color(0xFF075985),
+        navBarContainer = Color(0xFFF2FAFF)
+    )
+
+    AppColorTheme.EMERALD -> lightSurfaceForHomeTheme(FocusHomeTheme.FOREST).copy(
+        heroContainer = Color(0xFF0F766E),
+        heroGradientStart = Color(0xFF0D9488),
+        heroGradientEnd = Color(0xFF065F46),
+        navBarContainer = Color(0xFFF1FCF8)
+    )
+
+    AppColorTheme.VIOLET -> SurfacePalette(
+        background = Color(0xFFF5F1FF),
+        surface = Color(0xFFFCFAFF),
+        surfaceVariant = Color(0xFFE7DDFD),
+        surfaceContainerLowest = Color.White,
+        surfaceContainerLow = Color(0xFFF8F4FF),
+        surfaceContainer = Color(0xFFEEE7FE),
+        surfaceContainerHigh = Color(0xFFE4DAFD),
+        surfaceContainerHighest = Color(0xFFD8CBFC),
+        onBackground = Color(0xFF1F1238),
+        onSurface = Color(0xFF1F1238),
+        onSurfaceVariant = Color(0xFF5B4782),
+        outline = Color(0xFFCBB8F0),
+        outlineVariant = Color(0xFFDFD2F7),
+        heroContainer = Color(0xFF6D28D9),
+        heroGradientStart = Color(0xFF7C3AED),
+        heroGradientEnd = Color(0xFF4C1D95),
+        navBarContainer = Color(0xFFFAF7FF)
+    )
+
+    AppColorTheme.AMBER -> lightSurfaceForHomeTheme(FocusHomeTheme.WARM_SAND).copy(
+        heroContainer = Color(0xFFB45309),
+        heroGradientStart = Color(0xFFD97706),
+        heroGradientEnd = Color(0xFF92400E),
+        navBarContainer = Color(0xFFFFFAF2)
+    )
+
+    AppColorTheme.CORAL -> SurfacePalette(
+        background = Color(0xFFFFF4EE),
+        surface = Color(0xFFFFFBF8),
+        surfaceVariant = Color(0xFFFDE2D2),
+        surfaceContainerLowest = Color.White,
+        surfaceContainerLow = Color(0xFFFFF7F2),
+        surfaceContainer = Color(0xFFFEECE2),
+        surfaceContainerHigh = Color(0xFFFDDCC9),
+        surfaceContainerHighest = Color(0xFFFBCBB0),
+        onBackground = Color(0xFF2D1408),
+        onSurface = Color(0xFF2D1408),
+        onSurfaceVariant = Color(0xFF7A4B35),
+        outline = Color(0xFFEBC0A8),
+        outlineVariant = Color(0xFFF5D8C6),
+        heroContainer = Color(0xFFC2410C),
+        heroGradientStart = Color(0xFFEA580C),
+        heroGradientEnd = Color(0xFF9A3412),
+        navBarContainer = Color(0xFFFFF8F4)
+    )
+
+    AppColorTheme.SLATE -> lightSurfaceForHomeTheme(FocusHomeTheme.MONO_DARK).copy(
+        heroContainer = Color(0xFF1E293B),
+        heroGradientStart = Color(0xFF334155),
+        heroGradientEnd = Color(0xFF0F172A),
+        navBarContainer = Color(0xFFFAFAFC)
+    )
+
     AppColorTheme.ROSE -> SurfacePalette(
         background = Color(0xFFFDF2F5),
         surface = Color(0xFFFFFAFB),
@@ -471,9 +635,9 @@ private fun lightSurfaceForColorTheme(colorTheme: AppColorTheme): SurfacePalette
         onSurfaceVariant = Color(0xFF734857),
         outline = Color(0xFFE5B8C6),
         outlineVariant = Color(0xFFF2D3DD),
-        heroContainer = Color(0xFF290F1A),
-        heroGradientStart = Color(0xFF4A192E),
-        heroGradientEnd = Color(0xFF200B14),
+        heroContainer = Color(0xFFBE123C),
+        heroGradientStart = Color(0xFFE11D48),
+        heroGradientEnd = Color(0xFF9F1239),
         navBarContainer = Color(0xFFFFF6F8)
     )
 }
@@ -787,15 +951,16 @@ fun focusHomeThemeStyleForImage(accent: Color): FocusHomeThemeStyle = FocusHomeT
 @Composable
 fun resolveFocusHomeStyle(preferences: AppPreferencesEntity): FocusHomeThemeStyle {
     val isDark = resolveDarkTheme(preferences.parsedThemeMode)
+    val activeColor = preferences.resolvedColorTheme(isDark)
     val accent = MaterialTheme.colorScheme.primary
     return when (preferences.parsedHomeBackgroundMode) {
         HomeBackgroundMode.FOLLOW_APP_THEME ->
-            focusHomeThemeStyleForAppTheme(isDark, preferences.parsedColorTheme)
+            focusHomeThemeStyleForAppTheme(isDark, activeColor)
         HomeBackgroundMode.CUSTOM_IMAGE ->
             if (preferences.homeBackgroundImagePath.isNotBlank()) {
                 focusHomeThemeStyleForImage(accent)
             } else {
-                focusHomeThemeStyleForAppTheme(isDark, preferences.parsedColorTheme)
+                focusHomeThemeStyleForAppTheme(isDark, activeColor)
             }
         HomeBackgroundMode.PRESET_COLOR ->
             if (preferences.customHomeColorHex.isNotBlank()) {

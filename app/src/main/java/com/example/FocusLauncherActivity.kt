@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Image
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -65,12 +68,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -90,6 +96,8 @@ import com.example.data.repository.InstalledAppInfo
 import com.example.service.FocusRuleEvaluator
 import com.example.service.HomeWallpaperStorage
 import com.example.ui.components.AppIconView
+import com.example.ui.i18n.ProvideAppLanguage
+import com.example.ui.i18n.tr
 import com.example.ui.theme.FocusBlockTheme
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.MintAccent
@@ -101,10 +109,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private enum class LauncherFilter(val label: String) {
-    ALL("전체"),
-    ALLOWED("사용 가능"),
-    BLOCKED("차단 중")
+private enum class LauncherFilter(val koLabel: String, val enLabel: String) {
+    ALL("전체", "All"),
+    ALLOWED("사용 가능", "Available"),
+    BLOCKED("차단 중", "Blocked")
 }
 
 /**
@@ -125,34 +133,38 @@ class FocusLauncherActivity : ComponentActivity() {
             val prefs by app.repository.appPreferences.collectAsStateWithLifecycle(
                 initialValue = AppPreferencesEntity()
             )
-            FocusBlockTheme(
-                darkTheme = resolveDarkTheme(prefs.parsedThemeMode),
-                colorTheme = prefs.parsedColorTheme,
-                focusHomeTheme = prefs.parsedFocusHomeTheme
-            ) {
-                FocusLauncherScreen(
-                    preferences = prefs,
-                    onOpenFocusSettings = {
-                        val intent = Intent(this, MainActivity::class.java).apply {
-                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            val isDark = resolveDarkTheme(prefs.parsedThemeMode)
+            ProvideAppLanguage(language = prefs.parsedLanguage) {
+                FocusBlockTheme(
+                    darkTheme = isDark,
+                    colorTheme = prefs.resolvedColorTheme(isDark),
+                    focusHomeTheme = prefs.parsedFocusHomeTheme
+                ) {
+                    FocusLauncherScreen(
+                        preferences = prefs,
+                        onOpenFocusSettings = {
+                            val intent = Intent(this, MainActivity::class.java).apply {
+                                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                            }
+                            startActivity(intent)
+                        },
+                        onOpenHomeAppChooser = {
+                            runCatching {
+                                startActivity(
+                                    Intent(Settings.ACTION_HOME_SETTINGS).apply {
+                                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                                    }
+                                )
+                            }
                         }
-                        startActivity(intent)
-                    },
-                    onOpenHomeAppChooser = {
-                        runCatching {
-                            startActivity(
-                                Intent(Settings.ACTION_HOME_SETTINGS).apply {
-                                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                                }
-                            )
-                        }
-                    }
-                )
+                    )
+                }
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FocusLauncherScreen(
     preferences: AppPreferencesEntity,
@@ -160,7 +172,24 @@ private fun FocusLauncherScreen(
     onOpenHomeAppChooser: () -> Unit
 ) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val isImeVisible = WindowInsets.isImeVisible
+    var isSearchFocused by remember { mutableStateOf(false) }
+    var wasImeVisible by remember { mutableStateOf(false) }
     val app = context.applicationContext as FocusBlockApp
+
+    LaunchedEffect(isImeVisible) {
+        if (wasImeVisible && !isImeVisible && isSearchFocused) {
+            focusManager.clearFocus(force = true)
+        }
+        wasImeVisible = isImeVisible
+    }
+
+    BackHandler(enabled = isImeVisible || isSearchFocused) {
+        keyboardController?.hide()
+        focusManager.clearFocus(force = true)
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -277,21 +306,20 @@ private fun FocusLauncherScreen(
                 .background(Brush.verticalGradient(themeStyle.gradientColors))
         ) {
             if (wallpaperBitmap != null && bgMode == HomeBackgroundMode.CUSTOM_IMAGE) {
+                val dimAlpha = preferences.homeBackgroundDimAlpha.coerceIn(0f, 0.75f)
                 Image(
                     bitmap = wallpaperBitmap!!.asImageBitmap(),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Color.Black.copy(
-                                alpha = preferences.homeBackgroundDimAlpha.coerceIn(0.10f, 0.75f)
-                            )
-                        )
-                )
+                if (dimAlpha > 0.005f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = dimAlpha))
+                    )
+                }
             }
             Column(
                 modifier = Modifier
@@ -342,9 +370,15 @@ private fun FocusLauncherScreen(
                             )
                             Text(
                                 text = when {
-                                    isQuickRunning -> "집중 중 · ${FocusRuleEvaluator.formatDurationHms(remainingMillis)}"
-                                    blockedCount > 0 -> "예약 차단 · ${blockedCount}개 잠김"
-                                    else -> "포커스 홈 · 대기 중"
+                                    isQuickRunning -> tr(
+                                        "집중 중 · ${FocusRuleEvaluator.formatDurationHms(remainingMillis)}",
+                                        "Focus · ${FocusRuleEvaluator.formatDurationHms(remainingMillis)}"
+                                    )
+                                    blockedCount > 0 -> tr(
+                                        "차단 · ${blockedCount}개 잠김",
+                                        "Blocked · $blockedCount"
+                                    )
+                                    else -> tr("포커스 홈", "Focus Home")
                                 },
                                 style = MaterialTheme.typography.labelLarge.copy(
                                     fontFamily = if (isQuickRunning) JetBrainsMonoFamily else MaterialTheme.typography.labelLarge.fontFamily,
@@ -366,7 +400,7 @@ private fun FocusLauncherScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Home,
-                                contentDescription = "기본 홈 앱 변경",
+                                contentDescription = tr("기본 홈 앱 변경", "Change default launcher"),
                                 tint = themeStyle.primaryText
                             )
                         }
@@ -386,12 +420,12 @@ private fun FocusLauncherScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Tune,
-                                    contentDescription = "포커스블록 설정",
+                                    contentDescription = tr("포커스블록 설정", "FocusBlock Settings"),
                                     tint = themeStyle.primaryText,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
-                                    text = "차단 설정",
+                                    text = tr("차단 설정", "Settings"),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = themeStyle.primaryText,
                                     fontWeight = FontWeight.SemiBold
@@ -409,7 +443,7 @@ private fun FocusLauncherScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     LauncherFilterPill(
-                        label = "${LauncherFilter.ALL.label} $totalCount",
+                        label = "${tr(LauncherFilter.ALL.koLabel, LauncherFilter.ALL.enLabel)} $totalCount",
                         selected = selectedFilter == LauncherFilter.ALL,
                         accent = MaterialTheme.colorScheme.primary,
                         primaryText = themeStyle.primaryText,
@@ -420,7 +454,7 @@ private fun FocusLauncherScreen(
                         testTag = "launcher_filter_all"
                     )
                     LauncherFilterPill(
-                        label = "${LauncherFilter.ALLOWED.label} $allowedCount",
+                        label = "${tr(LauncherFilter.ALLOWED.koLabel, LauncherFilter.ALLOWED.enLabel)} $allowedCount",
                         selected = selectedFilter == LauncherFilter.ALLOWED,
                         accent = MintAccent,
                         primaryText = themeStyle.primaryText,
@@ -431,7 +465,7 @@ private fun FocusLauncherScreen(
                         testTag = "launcher_filter_allowed"
                     )
                     LauncherFilterPill(
-                        label = "${LauncherFilter.BLOCKED.label} $blockedCount",
+                        label = "${tr(LauncherFilter.BLOCKED.koLabel, LauncherFilter.BLOCKED.enLabel)} $blockedCount",
                         selected = selectedFilter == LauncherFilter.BLOCKED,
                         accent = StrictAmberLight,
                         primaryText = themeStyle.primaryText,
@@ -486,9 +520,9 @@ private fun FocusLauncherScreen(
                                     )
                                     Text(
                                         text = if (selectedFilter == LauncherFilter.BLOCKED && blockedCount == 0) {
-                                            "현재 차단 중인 앱이 없습니다"
+                                            tr("현재 차단 중인 앱이 없습니다", "No blocked apps")
                                         } else {
-                                            "표시할 앱이 없습니다"
+                                            tr("표시할 앱이 없습니다", "No apps found")
                                         },
                                         style = MaterialTheme.typography.titleSmall,
                                         color = themeStyle.secondaryText
@@ -524,7 +558,7 @@ private fun FocusLauncherScreen(
                                                 scope.launch {
                                                     snackbarHostState.currentSnackbarData?.dismiss()
                                                     snackbarHostState.showSnackbar(
-                                                        "'${appInfo.appName}'은(는) 현재 집중 차단 중입니다."
+                                                        "'${appInfo.appName}' 차단 중"
                                                     )
                                                 }
                                             } else {
@@ -536,7 +570,7 @@ private fun FocusLauncherScreen(
                                                 } else {
                                                     scope.launch {
                                                         snackbarHostState.showSnackbar(
-                                                            "'${appInfo.appName}'을(를) 열 수 없습니다."
+                                                            "'${appInfo.appName}' 실행 불가"
                                                         )
                                                     }
                                                 }
@@ -580,7 +614,7 @@ private fun FocusLauncherScreen(
                         Box(modifier = Modifier.weight(1f)) {
                             if (searchQuery.isEmpty()) {
                                 Text(
-                                    text = "검색",
+                                    text = tr("검색", "Search"),
                                     color = themeStyle.secondaryText,
                                     style = MaterialTheme.typography.bodyLarge
                                 )
@@ -596,6 +630,7 @@ private fun FocusLauncherScreen(
                                 cursorBrush = SolidColor(themeStyle.accent),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .onFocusChanged { isSearchFocused = it.isFocused }
                                     .testTag("launcher_search_input")
                             )
                         }
@@ -606,7 +641,7 @@ private fun FocusLauncherScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
-                                    contentDescription = "검색어 지우기",
+                                    contentDescription = tr("검색어 지우기", "Clear search"),
                                     tint = themeStyle.secondaryText,
                                     modifier = Modifier.size(18.dp)
                                 )

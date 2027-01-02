@@ -73,6 +73,10 @@ import com.example.data.repository.InstalledAppInfo
 import com.example.data.repository.InstalledAppsProvider
 import com.example.service.FocusRuleEvaluator
 import com.example.service.SmartAppCategorizer
+import com.example.ui.i18n.formatDurationLocalized
+import com.example.ui.i18n.isEnglishUi
+import com.example.ui.i18n.localizedName
+import com.example.ui.i18n.tr
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.viewmodel.FocusUiState
 
@@ -148,28 +152,32 @@ fun PomodoroRoutineCard(
                         modifier = Modifier.size(22.dp)
                     )
                 }
+                val isEn = isEnglishUi()
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = if (isRunning) {
-                            "뽀모도로 ${phase.displayName} (${uiState.pomodoro.currentCycle}/${uiState.pomodoro.totalCycles}세트)"
+                            "${tr("뽀모도로", "Pomodoro")} ${phase.localizedName()} (${uiState.pomodoro.currentCycle}/${uiState.pomodoro.totalCycles})"
                         } else {
-                            "뽀모도로 집중·휴식 사이클"
+                            tr("뽀모도로", "Pomodoro")
                         },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
-                    Text(
-                        text = when {
-                            isBreak -> "휴식 중에는 앱 차단이 잠시 풀리고 끝나면 자동으로 다시 차단됩니다"
-                            isRunning -> "집중 시간이 끝나면 자동으로 ${uiState.pomodoro.breakMinutes}분 휴식으로 전환됩니다"
-                            else -> "집중과 자동 휴식을 반복해 무리 없이 긴 작업을 완주하세요"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    if (isRunning) {
+                        Text(
+                            text = if (isBreak) {
+                                tr("휴식 중 · 종료 후 자동 차단", "On break · auto-resumes")
+                            } else {
+                                tr("집중 종료 후 ${uiState.pomodoro.breakMinutes}분 휴식", "${uiState.pomodoro.breakMinutes}m break next")
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 
+            val isEn = isEnglishUi()
             if (isRunning) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -186,7 +194,11 @@ fun PomodoroRoutineCard(
                             color = if (isBreak) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "${uiState.pomodoro.focusMinutes}분 집중 · ${uiState.pomodoro.breakMinutes}분 휴식",
+                            text = if (isEn) {
+                                "${uiState.pomodoro.focusMinutes}m focus · ${uiState.pomodoro.breakMinutes}m break"
+                            } else {
+                                "${uiState.pomodoro.focusMinutes}분 집중 · ${uiState.pomodoro.breakMinutes}분 휴식"
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -203,7 +215,7 @@ fun PomodoroRoutineCard(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (isLockedByStrict) "잠금됨" else "루틴 종료")
+                        Text(if (isLockedByStrict) tr("잠금됨", "Locked") else tr("종료", "Stop"))
                     }
                 }
             } else {
@@ -213,12 +225,17 @@ fun PomodoroRoutineCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         POMODORO_PRESETS.take(2).forEachIndexed { idx, preset ->
+                            val chipLabel = if (isEn) {
+                                "${preset.focusMinutes}/${preset.breakMinutes} · ${preset.cycles}x"
+                            } else {
+                                preset.label
+                            }
                             FilterChip(
                                 selected = selectedPresetIdx == idx,
                                 onClick = { selectedPresetIdx = idx },
                                 label = {
                                     Text(
-                                        text = preset.label,
+                                        text = chipLabel,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -235,12 +252,17 @@ fun PomodoroRoutineCard(
                     ) {
                         POMODORO_PRESETS.drop(2).forEachIndexed { offset, preset ->
                             val idx = offset + 2
+                            val chipLabel = if (isEn) {
+                                "${preset.focusMinutes}/${preset.breakMinutes} · ${preset.cycles}x"
+                            } else {
+                                preset.label
+                            }
                             FilterChip(
                                 selected = selectedPresetIdx == idx,
                                 onClick = { selectedPresetIdx = idx },
                                 label = {
                                     Text(
-                                        text = preset.label,
+                                        text = chipLabel,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -254,6 +276,11 @@ fun PomodoroRoutineCard(
                 }
 
                 val activePreset = POMODORO_PRESETS[selectedPresetIdx]
+                val activeLabel = if (isEn) {
+                    "${activePreset.focusMinutes}/${activePreset.breakMinutes} · ${activePreset.cycles}x"
+                } else {
+                    activePreset.label
+                }
                 Button(
                     onClick = {
                         onStartPomodoro(
@@ -275,7 +302,7 @@ fun PomodoroRoutineCard(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "뽀모도로 시작 (${activePreset.label})",
+                        text = tr("뽀모도로 시작 ($activeLabel)", "Start Pomodoro ($activeLabel)"),
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -378,31 +405,30 @@ fun EmergencyPassCard(
                     )
                 }
 
+                val isEn = isEnglishUi()
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = when {
                             isPassActive ->
-                                "'${pass.activeAppName}' 긴급 해제 중 · ${FocusRuleEvaluator.formatDurationHms(pass.remainingPassMillis(uiState.nowMillis))}"
+                                "${pass.activeAppName} · ${FocusRuleEvaluator.formatDurationHms(pass.remainingPassMillis(uiState.nowMillis))}"
                             isInCooldown ->
-                                "긴급 해제권 쿨다운 · ${FocusRuleEvaluator.formatKoreanDuration(pass.remainingCooldownMillis(uiState.nowMillis))} 남음"
+                                "${tr("쿨다운", "Cooldown")} · ${formatDurationLocalized(pass.remainingCooldownMillis(uiState.nowMillis), isEn)}"
                             else ->
-                                "긴급 1회 일시 해제권"
+                                tr("긴급 1회 해제권", "Emergency Pass")
                         },
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
                         text = when {
-                            isPassActive ->
-                                "시간이 끝나면 자동으로 다시 차단되며 ${pass.cooldownMinutes}분 쿨다운이 적용됩니다"
-                            isInCooldown ->
-                                "남용 방지를 위해 쿨다운이 끝나면 다시 사용할 수 있습니다"
-                            eligiblePackages.isEmpty() ->
-                                "미리 등록한 앱만 해제권을 쓸 수 있어요. 금융·결제 등 꼭 필요한 앱만 등록하세요"
-                            eligibleCurrentlyBlockedApps.isEmpty() ->
-                                "등록된 허용 앱 ${eligiblePackages.size}개 중 현재 차단 중인 앱이 없습니다 (미등록 앱은 해제 불가)"
-                            else ->
-                                "등록된 허용 앱 중 차단 중인 ${eligibleCurrentlyBlockedApps.size}개만 1~3분간 임시 해제 가능"
+                            isPassActive -> tr("만료 시 자동 재차단", "Auto re-blocks when done")
+                            isInCooldown -> tr("쿨다운 종료 후 재사용 가능", "Available after cooldown")
+                            eligiblePackages.isEmpty() -> tr("금융·필수 앱만 미리 등록", "Pre-register essential apps")
+                            eligibleCurrentlyBlockedApps.isEmpty() -> tr("차단 중인 허용 앱 없음", "No allowed apps blocked")
+                            else -> tr(
+                                "차단 중 ${eligibleCurrentlyBlockedApps.size}개 해제 가능",
+                                "${eligibleCurrentlyBlockedApps.size} eligible app(s) blocked"
+                            )
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -431,7 +457,7 @@ fun EmergencyPassCard(
                         Spacer(modifier = Modifier.width(5.dp))
                     }
                     Text(
-                        text = "허용 앱 (${eligiblePackages.size})",
+                        text = "${tr("허용 앱", "Allowed")} (${eligiblePackages.size})",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -452,9 +478,9 @@ fun EmergencyPassCard(
                 ) {
                     Text(
                         when {
-                            isPassActive -> "사용 중"
-                            isInCooldown -> "쿨다운 대기"
-                            else -> "해제권 사용"
+                            isPassActive -> tr("사용 중", "Active")
+                            isInCooldown -> tr("쿨다운", "Cooldown")
+                            else -> tr("해제권 사용", "Use Pass")
                         },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -965,12 +991,12 @@ fun QuickSettingsTileBannerCard(
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "상단 빠른 설정 타일 (1탭 시작)",
+                    text = tr("빠른 설정 타일", "Quick Settings Tile"),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "앱을 열지 않고 상단 알림바를 내려 '포커스 집중' 버튼 한 번으로 차단을 켜고 끕니다",
+                    text = tr("알림바에서 1탭으로 차단 전환", "1-tap focus toggle in shade"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -981,14 +1007,14 @@ fun QuickSettingsTileBannerCard(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 modifier = Modifier.testTag("quick_settings_tile_add_button")
             ) {
-                Text("타일 추가")
+                Text(tr("추가", "Add"))
             }
         }
     }
 }
 
 /**
- * Zero-location-permission Context-Aware Auto-Focus Triggers card for SchedulesScreen.
+ * Context-Aware Auto-Focus Triggers card for SchedulesScreen.
  */
 @Composable
 fun ContextTriggersCard(
@@ -996,6 +1022,7 @@ fun ContextTriggersCard(
     onUpdateConfig: (ContextTriggerConfigEntity) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isEn = isEnglishUi()
     Card(
         shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -1014,7 +1041,7 @@ fun ContextTriggersCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(38.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(MaterialTheme.colorScheme.secondaryContainer),
                     contentAlignment = Alignment.Center
@@ -1023,27 +1050,23 @@ fun ContextTriggersCard(
                         imageVector = Icons.Rounded.AutoAwesome,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "상황별 자동 집중 트리거",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "위치 권한 없이 충전·이어폰·Wi-Fi 신호만으로 배터리를 아끼며 자동 시작합니다",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Text(
+                    text = tr("상황별 자동 집중", "Auto-Focus Triggers"),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
             }
 
             ContextTriggerRow(
                 icon = Icons.Rounded.BatteryChargingFull,
-                title = "취침 충전 시작 시 (${config.chargingNightStartHour}:00~0${config.chargingNightEndHour}:00)",
-                subtitle = "야간에 충전기를 꽂으면 빠른 집중 모드를 자동 시작",
+                title = tr(
+                    "야간 충전 시 (${config.chargingNightStartHour}:00~0${config.chargingNightEndHour}:00)",
+                    "Night Charging (${config.chargingNightStartHour}:00–0${config.chargingNightEndHour}:00)"
+                ),
                 checked = config.triggerOnChargingAtNight,
                 testTag = "trigger_charging_switch",
                 onCheckedChange = {
@@ -1055,8 +1078,7 @@ fun ContextTriggersCard(
 
             ContextTriggerRow(
                 icon = Icons.Rounded.Headphones,
-                title = "이어폰 · 블루투스 연결 시",
-                subtitle = "공부·출근길 이어폰을 꽂는 순간 자동 집중 시작",
+                title = tr("이어폰 · 블루투스 연결 시", "When Earphones Connect"),
                 checked = config.triggerOnEarphoneConnected,
                 testTag = "trigger_earphone_switch",
                 onCheckedChange = {
@@ -1068,8 +1090,7 @@ fun ContextTriggersCard(
 
             ContextTriggerRow(
                 icon = Icons.Rounded.Wifi,
-                title = "Wi-Fi 연결 시",
-                subtitle = "도서관·사무실 등 Wi-Fi에 연결되면 자동으로 집중 시작",
+                title = tr("Wi-Fi 연결 시", "When Wi-Fi Connects"),
                 checked = config.triggerOnWifiConnected,
                 testTag = "trigger_wifi_switch",
                 onCheckedChange = {
@@ -1081,7 +1102,7 @@ fun ContextTriggersCard(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "자동 집중 유지 시간 (15분 재트리거 방지 쿨다운 포함)",
+                        text = tr("자동 집중 시간", "Auto-Focus Duration"),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1095,7 +1116,7 @@ fun ContextTriggersCard(
                                 onClick = {
                                     onUpdateConfig(config.copy(autoFocusDurationMinutes = minutes))
                                 },
-                                label = { Text("${minutes}분") },
+                                label = { Text(if (isEn) "${minutes}m" else "${minutes}분") },
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("trigger_duration_$minutes")
@@ -1112,7 +1133,6 @@ fun ContextTriggersCard(
 private fun ContextTriggerRow(
     icon: ImageVector,
     title: String,
-    subtitle: String,
     checked: Boolean,
     testTag: String,
     onCheckedChange: (Boolean) -> Unit
@@ -1126,7 +1146,7 @@ private fun ContextTriggerRow(
             color = if (checked) MaterialTheme.colorScheme.primaryContainer
             else MaterialTheme.colorScheme.surfaceVariant,
             shape = CircleShape,
-            modifier = Modifier.size(36.dp)
+            modifier = Modifier.size(34.dp)
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
@@ -1138,18 +1158,12 @@ private fun ContextTriggerRow(
                 )
             }
         }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f)
+        )
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
