@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RocketLaunch
@@ -58,6 +59,9 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -81,6 +85,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -115,7 +120,7 @@ fun AppLaunchRoutineHeroCard(
     val chrome = LocalFocusChromePalette.current
     val nextPair = remember(uiState.appLaunchRoutines, uiState.nowMillis) {
         uiState.appLaunchRoutines
-            .filter { it.isEnabled && it.targetPackageName.isNotBlank() }
+            .filter { it.isEnabled && it.hasValidTarget }
             .map { it to AppRoutineScheduler.computeNextTriggerMillis(it, uiState.nowMillis) }
             .minByOrNull { it.second }
     }
@@ -160,15 +165,15 @@ fun AppLaunchRoutineHeroCard(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = tr("예약 앱 자동 실행", "Scheduled App Routines"),
+                        text = tr("예약 자동 실행 루틴", "Scheduled Routines"),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = Color.White
                     )
                     Text(
                         text = tr(
-                            "잠금화면에서도 지정 시각에 앱 실행",
-                            "Auto-launch apps on schedule, even locked"
+                            "잠금화면에서도 지정 시각에 앱·링크 실행",
+                            "Auto-launch apps & links on schedule"
                         ),
                         style = MaterialTheme.typography.bodySmall,
                         color = Color.White.copy(alpha = 0.76f)
@@ -203,9 +208,10 @@ fun AppLaunchRoutineHeroCard(
                                 triggerMs,
                                 uiState.nowMillis
                             )
+                            val targetTitle = routine.displayTargetTitle
                             tr(
-                                "다음 실행: ${routine.targetAppName} ($timeText · $countdown)",
-                                "Next: ${routine.targetAppName} (%02d:%02d)".format(routine.hour, routine.minute)
+                                "다음 실행: $targetTitle ($timeText · $countdown)",
+                                "Next: $targetTitle (%02d:%02d)".format(routine.hour, routine.minute)
                             )
                         } else {
                             tr("활성화된 루틴이 없습니다", "No active routines")
@@ -352,7 +358,7 @@ fun AppLaunchRoutineCard(
                 )
             }
 
-            // Target App Row
+            // Target App or Link Row
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -360,26 +366,47 @@ fun AppLaunchRoutineCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                AppIconView(
-                    packageName = routine.targetPackageName,
-                    appName = routine.targetAppName,
-                    appsProvider = appsProvider,
-                    size = 42.dp
-                )
+                if (routine.isLinkRoutine) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.secondaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Link,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                } else {
+                    AppIconView(
+                        packageName = routine.targetPackageName,
+                        appName = routine.targetAppName,
+                        appsProvider = appsProvider,
+                        size = 42.dp
+                    )
+                }
                 Column(modifier = Modifier.weight(1f)) {
+                    val primaryTitle = routine.label.ifBlank { routine.displayTargetTitle }
+                    val subtitle = if (routine.isLinkRoutine) {
+                        routine.targetUrl
+                    } else if (routine.label.isNotBlank() && routine.label != routine.displayTargetTitle) {
+                        routine.displayTargetTitle
+                    } else {
+                        tr("자동 실행", "Auto-launch")
+                    }
                     Text(
-                        text = routine.label.ifBlank { routine.targetAppName },
+                        text = primaryTitle,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = if (routine.label.isNotBlank() && routine.label != routine.targetAppName) {
-                            routine.targetAppName
-                        } else {
-                            tr("자동 실행", "Auto-launch")
-                        },
+                        text = subtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -399,6 +426,30 @@ fun AppLaunchRoutineCard(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.alpha(contentAlpha)
             ) {
+                if (routine.isLinkRoutine) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Link,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = tr("링크", "Link"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                    }
+                }
                 Surface(
                     color = MaterialTheme.colorScheme.primaryContainer,
                     shape = RoundedCornerShape(8.dp)
@@ -489,11 +540,17 @@ fun AppRoutineEditorSheet(
         Calendar.getInstance().apply { add(Calendar.MINUTE, 5) }
     }
 
+    var targetMode by remember(initialRoutine) {
+        mutableStateOf(if (initialRoutine?.isLinkRoutine == true) 1 else 0) // 0 = App, 1 = Link
+    }
     var selectedPkg by remember(initialRoutine) {
         mutableStateOf(initialRoutine?.targetPackageName ?: "")
     }
     var selectedAppName by remember(initialRoutine) {
         mutableStateOf(initialRoutine?.targetAppName ?: "")
+    }
+    var targetUrlInput by remember(initialRoutine) {
+        mutableStateOf(initialRoutine?.targetUrl ?: "")
     }
     var label by remember(initialRoutine) {
         mutableStateOf(initialRoutine?.label ?: "")
@@ -512,6 +569,11 @@ fun AppRoutineEditorSheet(
     }
     var showAppPicker by remember { mutableStateOf(false) }
 
+    val normalizedUrl = remember(targetUrlInput) {
+        AppRoutineScheduler.normalizeRoutineUrl(targetUrlInput)
+    }
+    val showUrlError = targetMode == 1 && targetUrlInput.isNotBlank() && normalizedUrl == null
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -522,10 +584,12 @@ fun AppRoutineEditorSheet(
         val focusManager = LocalFocusManager.current
         val keyboardController = LocalSoftwareKeyboardController.current
         var isLabelFocused by remember { mutableStateOf(false) }
+        var isUrlFocused by remember { mutableStateOf(false) }
         var wasImeVisible by remember { mutableStateOf(false) }
+        val isAnyTextFieldFocused = isLabelFocused || isUrlFocused
 
         LaunchedEffect(isImeVisible) {
-            if (wasImeVisible && !isImeVisible && isLabelFocused) {
+            if (wasImeVisible && !isImeVisible && isAnyTextFieldFocused) {
                 focusManager.clearFocus(force = true)
             }
             wasImeVisible = isImeVisible
@@ -533,7 +597,7 @@ fun AppRoutineEditorSheet(
 
         // Pressing Back while typing ONLY closes the keyboard & clears focus without closing the sheet.
         BackHandler(enabled = !showAppPicker) {
-            if (isImeVisible || isLabelFocused) {
+            if (isImeVisible || isAnyTextFieldFocused) {
                 keyboardController?.hide()
                 focusManager.clearFocus(force = true)
             } else {
@@ -558,9 +622,9 @@ fun AppRoutineEditorSheet(
             ) {
                 Text(
                     text = if (initialRoutine == null) {
-                        tr("새 앱 자동 실행 루틴", "New App Routine")
+                        tr("새 자동 실행 루틴", "New Routine")
                     } else {
-                        tr("앱 자동 실행 루틴 편집", "Edit App Routine")
+                        tr("자동 실행 루틴 편집", "Edit Routine")
                     },
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
@@ -570,74 +634,175 @@ fun AppRoutineEditorSheet(
                 }
             }
 
-            // 1. Target App Picker Card
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(
-                        width = 1.dp,
-                        color = if (selectedPkg.isNotBlank()) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                        } else {
-                            MaterialTheme.colorScheme.outlineVariant
-                        },
-                        shape = RoundedCornerShape(18.dp)
-                    )
-                    .clip(RoundedCornerShape(18.dp))
-                    .clickable {
+            // 0. Target Type Switcher (App vs Link)
+            SingleChoiceSegmentedButtonRow(
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                SegmentedButton(
+                    selected = targetMode == 0,
+                    onClick = {
                         keyboardController?.hide()
                         focusManager.clearFocus(force = true)
-                        showAppPicker = true
-                    }
-                    .testTag("routine_pick_app_card")
-            ) {
-                Row(
+                        targetMode = 0
+                    },
+                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Apps,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    modifier = Modifier.testTag("routine_mode_app")
+                ) {
+                    Text(tr("앱 실행", "App"), fontWeight = FontWeight.SemiBold)
+                }
+                SegmentedButton(
+                    selected = targetMode == 1,
+                    onClick = {
+                        targetMode = 1
+                    },
+                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Link,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    modifier = Modifier.testTag("routine_mode_link")
+                ) {
+                    Text(tr("링크 열기", "Link"), fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            // 1. Target Picker (App or Link URL)
+            if (targetMode == 0) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(18.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    if (selectedPkg.isNotBlank()) {
-                        AppIconView(
-                            packageName = selectedPkg,
-                            appName = selectedAppName,
-                            appsProvider = appsProvider,
-                            size = 44.dp
+                        .border(
+                            width = 1.dp,
+                            color = if (selectedPkg.isNotBlank()) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant
+                            },
+                            shape = RoundedCornerShape(18.dp)
                         )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.primaryContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Apps,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable {
+                            keyboardController?.hide()
+                            focusManager.clearFocus(force = true)
+                            showAppPicker = true
+                        }
+                        .testTag("routine_pick_app_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        if (selectedPkg.isNotBlank()) {
+                            AppIconView(
+                                packageName = selectedPkg,
+                                appName = selectedAppName,
+                                appsProvider = appsProvider,
+                                size = 44.dp
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Apps,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (selectedPkg.isNotBlank()) selectedAppName else tr("실행할 앱 선택", "Select App"),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = tr("전체 ${installedApps.size}개 앱", "${installedApps.size} apps"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (selectedPkg.isNotBlank()) selectedAppName else tr("실행할 앱 선택", "Select App"),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = tr("전체 ${installedApps.size}개 앱", "${installedApps.size} apps"),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedTextField(
+                        value = targetUrlInput,
+                        onValueChange = { targetUrlInput = it },
+                        label = { Text(tr("자동 실행할 링크 (URL)", "URL to open")) },
+                        placeholder = { Text("https://example.com") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Link,
+                                contentDescription = null
+                            )
+                        },
+                        trailingIcon = {
+                            if (targetUrlInput.isNotEmpty()) {
+                                IconButton(onClick = { targetUrlInput = "" }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = tr("지우기", "Clear")
+                                    )
+                                }
+                            }
+                        },
+                        isError = showUrlError,
+                        supportingText = {
+                            when {
+                                showUrlError -> Text(
+                                    tr("올바른 웹 주소를 입력하세요 (예: naver.com)", "Enter a valid web address (e.g. example.com)")
+                                )
+                                normalizedUrl != null -> Text(
+                                    normalizedUrl,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Uri,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                keyboardController?.hide()
+                                focusManager.clearFocus(force = true)
+                            }
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { isUrlFocused = it.isFocused }
+                            .testTag("routine_url_input")
                     )
                 }
             }
@@ -839,25 +1004,52 @@ fun AppRoutineEditorSheet(
                         Icon(Icons.Rounded.DeleteOutline, contentDescription = tr("삭제", "Delete"))
                     }
                 }
+                val canSave = if (targetMode == 1) {
+                    normalizedUrl != null
+                } else {
+                    selectedPkg.isNotBlank()
+                }
                 Button(
                     onClick = {
-                        val resolvedName = selectedAppName.ifBlank { appsProvider.getAppLabel(selectedPkg) }
-                        val saved = (initialRoutine ?: AppLaunchRoutineEntity(
-                            targetPackageName = selectedPkg,
-                            targetAppName = resolvedName
-                        )).copy(
-                            label = label.trim(),
-                            targetPackageName = selectedPkg,
-                            targetAppName = resolvedName,
-                            hour = hour,
-                            minute = minute,
-                            daysOfWeekCsv = selectedDays.sorted().joinToString(","),
-                            isEnabled = true,
-                            wakeScreenWhenLocked = wakeScreenOnLock
-                        )
+                        val saved = if (targetMode == 1) {
+                            val validUrl = normalizedUrl ?: return@Button
+                            val displayHost = AppRoutineScheduler.extractDisplayHost(validUrl)
+                            (initialRoutine ?: AppLaunchRoutineEntity(
+                                targetPackageName = "",
+                                targetAppName = displayHost,
+                                targetUrl = validUrl
+                            )).copy(
+                                label = label.trim(),
+                                targetPackageName = "",
+                                targetAppName = displayHost,
+                                targetUrl = validUrl,
+                                hour = hour,
+                                minute = minute,
+                                daysOfWeekCsv = selectedDays.sorted().joinToString(","),
+                                isEnabled = true,
+                                wakeScreenWhenLocked = wakeScreenOnLock
+                            )
+                        } else {
+                            val resolvedName = selectedAppName.ifBlank { appsProvider.getAppLabel(selectedPkg) }
+                            (initialRoutine ?: AppLaunchRoutineEntity(
+                                targetPackageName = selectedPkg,
+                                targetAppName = resolvedName,
+                                targetUrl = ""
+                            )).copy(
+                                label = label.trim(),
+                                targetPackageName = selectedPkg,
+                                targetAppName = resolvedName,
+                                targetUrl = "",
+                                hour = hour,
+                                minute = minute,
+                                daysOfWeekCsv = selectedDays.sorted().joinToString(","),
+                                isEnabled = true,
+                                wakeScreenWhenLocked = wakeScreenOnLock
+                            )
+                        }
                         onSave(saved)
                     },
-                    enabled = selectedPkg.isNotBlank(),
+                    enabled = canSave,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .weight(1f)
@@ -902,7 +1094,7 @@ private fun RoutineRepeatPresetPill(
         color = if (selected) MintAccent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f),
         shape = RoundedCornerShape(12.dp),
         modifier = modifier
-            .height(40.dp)
+            .height(48.dp)
             .border(
                 width = 1.dp,
                 color = if (selected) MintAccent else Color.White.copy(alpha = 0.16f),
@@ -1013,30 +1205,33 @@ private fun RoutineAppPickerSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "자동 실행할 앱 선택",
+                        text = tr("자동 실행할 앱 선택", "Select App"),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "표시 중 ${filtered.size}개 / 전체 ${installedApps.size}개 앱",
+                        text = tr(
+                            "표시 중 ${filtered.size}개 / 전체 ${installedApps.size}개 앱",
+                            "${filtered.size} of ${installedApps.size} apps"
+                        ),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, contentDescription = "닫기")
+                    Icon(Icons.Rounded.Close, contentDescription = tr("닫기", "Close"))
                 }
             }
 
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("앱 이름 또는 패키지명 검색…") },
+                placeholder = { Text(tr("앱 이름 또는 패키지명 검색…", "Search app name or package…")) },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 trailingIcon = {
                     if (query.isNotEmpty()) {
                         IconButton(onClick = { query = "" }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "검색어 지우기")
+                            Icon(Icons.Rounded.Close, contentDescription = tr("검색어 지우기", "Clear search"))
                         }
                     }
                 },
@@ -1060,7 +1255,7 @@ private fun RoutineAppPickerSheet(
                     FilterChip(
                         selected = filterTab == RoutineAppFilterTab.ALL,
                         onClick = { filterTab = RoutineAppFilterTab.ALL },
-                        label = { Text("전체 (${installedApps.size})") },
+                        label = { Text(tr("전체 (${installedApps.size})", "All (${installedApps.size})")) },
                         modifier = Modifier.testTag("routine_app_filter_all")
                     )
                 }
@@ -1069,7 +1264,7 @@ private fun RoutineAppPickerSheet(
                     FilterChip(
                         selected = filterTab == RoutineAppFilterTab.DOWNLOADED,
                         onClick = { filterTab = RoutineAppFilterTab.DOWNLOADED },
-                        label = { Text("다운로드 앱 ($downloadedCount)") },
+                        label = { Text(tr("다운로드 앱 ($downloadedCount)", "Downloaded ($downloadedCount)")) },
                         modifier = Modifier.testTag("routine_app_filter_downloaded")
                     )
                 }
@@ -1078,7 +1273,7 @@ private fun RoutineAppPickerSheet(
                     FilterChip(
                         selected = filterTab == RoutineAppFilterTab.SYSTEM,
                         onClick = { filterTab = RoutineAppFilterTab.SYSTEM },
-                        label = { Text("기본 · 시스템 ($systemCount)") },
+                        label = { Text(tr("기본 · 시스템 ($systemCount)", "System ($systemCount)")) },
                         modifier = Modifier.testTag("routine_app_filter_system")
                     )
                 }
@@ -1094,7 +1289,7 @@ private fun RoutineAppPickerSheet(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "검색된 앱이 없습니다.",
+                        text = tr("검색된 앱이 없습니다.", "No apps found."),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center

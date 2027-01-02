@@ -9,6 +9,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.util.Log
@@ -40,6 +41,62 @@ object AppRoutineScheduler {
     const val CHANNEL_ID = "focus_block_app_routines"
     private const val ROUTINE_REQUEST_CODE_OFFSET = 300_000
     private const val ROUTINE_NOTIF_ID_OFFSET = 5200
+
+    /**
+     * Validates and normalizes a user-entered URL for scheduled link auto-launch.
+     * Automatically prepends `https://` when no scheme is provided, and strictly restricts
+     * schemes to `http` / `https` with a valid host to prevent unsafe intent/javascript URIs.
+     */
+    fun normalizeRoutineUrl(raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return null
+
+        val lower = trimmed.lowercase()
+        val hasScheme = lower.contains("://")
+        val hasColonBeforeSlash = lower.substringBefore("/").contains(":")
+        if (!hasScheme && hasColonBeforeSlash) {
+            // Reject schemes like javascript:, file:, data:, mailto:, tel:
+            val beforeColon = lower.substringBefore(":")
+            if (beforeColon.all { it.isLetter() || it == '+' || it == '-' || it == '.' } &&
+                !beforeColon.contains(".")
+            ) {
+                return null
+            }
+        }
+
+        val withScheme = when {
+            lower.startsWith("https://") -> "https://" + trimmed.substring(8)
+            lower.startsWith("http://") -> "http://" + trimmed.substring(7)
+            hasScheme -> return null
+            else -> "https://$trimmed"
+        }
+
+        val parsed = runCatching { Uri.parse(withScheme) }.getOrNull() ?: return null
+        val scheme = parsed.scheme?.lowercase()
+        if (scheme != "http" && scheme != "https") return null
+        val host = parsed.host?.trim().orEmpty()
+        if (host.isEmpty()) return null
+        val validHost = host.equals("localhost", ignoreCase = true) ||
+            (host.contains(".") && !host.startsWith(".") && !host.endsWith(".") && !host.contains(".."))
+        if (!validHost) return null
+
+        return withScheme
+    }
+
+    fun extractDisplayHost(url: String): String {
+        val parsedHost = runCatching { Uri.parse(url).host }.getOrNull()
+        val candidate = parsedHost
+            ?.removePrefix("www.")
+            ?.trim()
+            .orEmpty()
+        if (candidate.isNotEmpty()) return candidate
+        return url
+            .removePrefix("https://")
+            .removePrefix("http://")
+            .removePrefix("www.")
+            .substringBefore("/")
+            .ifBlank { url }
+    }
 
     fun computeNextTriggerMillis(
         routine: AppLaunchRoutineEntity,
@@ -100,7 +157,7 @@ object AppRoutineScheduler {
         nowMillis: Long = System.currentTimeMillis()
     ): Long? {
         cancelRoutine(context, routine.id)
-        if (!routine.isEnabled || routine.targetPackageName.isBlank()) return null
+        if (!routine.isEnabled || !routine.hasValidTarget) return null
 
         val triggerAtMillis = computeNextTriggerMillis(routine, nowMillis)
         val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return null
@@ -186,7 +243,7 @@ object AppRoutineScheduler {
      */
     fun triggerRoutineExecution(context: Context, routine: AppLaunchRoutineEntity) {
         val appContext = context.applicationContext
-        if (routine.targetPackageName.isBlank()) return
+        if (!routine.hasValidTarget) return
 
         ensureNotificationChannel(appContext)
 
@@ -214,7 +271,8 @@ object AppRoutineScheduler {
             putExtra(RoutineLaunchActivity.EXTRA_ROUTINE_ID, routine.id)
             putExtra(RoutineLaunchActivity.EXTRA_ROUTINE_LABEL, routine.label)
             putExtra(RoutineLaunchActivity.EXTRA_TARGET_PACKAGE, routine.targetPackageName)
-            putExtra(RoutineLaunchActivity.EXTRA_TARGET_APP_NAME, routine.targetAppName)
+            putExtra(RoutineLaunchActivity.EXTRA_TARGET_APP_NAME, routine.displayTargetTitle)
+            putExtra(RoutineLaunchActivity.EXTRA_TARGET_URL, routine.targetUrl)
             putExtra(RoutineLaunchActivity.EXTRA_HOUR, routine.hour)
             putExtra(RoutineLaunchActivity.EXTRA_MINUTE, routine.minute)
             putExtra(RoutineLaunchActivity.EXTRA_WAKE_WHEN_LOCKED, routine.wakeScreenWhenLocked)
@@ -227,14 +285,15 @@ object AppRoutineScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val appDisplay = routine.targetAppName.ifBlank { routine.targetPackageName }
-        val title = routine.label.ifBlank { "${appDisplay} 자동 실행" }
+        val targetDisplay = routine.displayTargetTitle
+        val actionVerb = if (routine.isLinkRoutine) "링크 열기" else "자동 실행"
+        val title = routine.label.ifBlank { "$targetDisplay $actionVerb" }
         val timeText = EarphoneAlarmDecisionEngine.formatFullKoreanTime(routine.hour, routine.minute)
 
         val notification = NotificationCompat.Builder(appContext, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
-            .setContentText("$timeText 루틴 · ${appDisplay} 실행 중")
+            .setContentText("$timeText 루틴 · $targetDisplay 실행 중")
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)

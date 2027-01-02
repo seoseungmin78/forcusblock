@@ -63,6 +63,7 @@ import com.example.data.local.AppPreferencesEntity
 import com.example.service.ActiveRingingAlarmState
 import com.example.service.EarphoneAlarmDecisionEngine
 import com.example.service.EarphoneAlarmRingingService
+import com.example.ui.i18n.ProvideAppLanguage
 import com.example.ui.theme.FocusBlockTheme
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalFocusChromePalette
@@ -94,10 +95,11 @@ class AlarmRingingActivity : ComponentActivity() {
             val prefs by app.repository.appPreferences.collectAsStateWithLifecycle(
                 initialValue = AppPreferencesEntity()
             )
-            FocusBlockTheme(
-                darkTheme = true,
-                colorTheme = prefs.parsedColorTheme
-            ) {
+            ProvideAppLanguage(language = prefs.parsedLanguage) {
+                FocusBlockTheme(
+                    darkTheme = true,
+                    colorTheme = prefs.parsedColorTheme
+                ) {
                 val activeState by EarphoneAlarmRingingService.activeAlarmStateFlow.collectAsStateWithLifecycle()
 
                 // Auto-close if dismissed from notification bar
@@ -144,6 +146,7 @@ class AlarmRingingActivity : ComponentActivity() {
                         finish()
                     }
                 )
+                }
             }
         }
     }

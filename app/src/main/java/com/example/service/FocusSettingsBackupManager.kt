@@ -1,6 +1,7 @@
 package com.example.service
 
 import android.content.Context
+import android.net.Uri
 import android.util.Log
 import com.example.data.local.AlarmVibrationPattern
 import com.example.data.local.AppColorTheme
@@ -22,11 +23,17 @@ import com.example.data.local.HomeFolderEntity
 import com.example.data.local.WebsiteGuardConfigEntity
 import com.example.data.local.WebsiteRuleType
 import com.example.data.repository.FocusRepository
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 data class SettingsBackupSummary(
     val quickBlockAppsCount: Int,
@@ -67,10 +74,16 @@ object FocusSettingsBackupManager {
 
     private const val TAG = "FocusAutoBackup"
     private const val BACKUP_SCHEMA_VERSION = 1
+    private const val MAX_BACKUP_FILE_BYTES = 4 * 1024 * 1024
     const val AUTO_SNAPSHOT_FILENAME = "focus_settings_snapshot.json"
     private const val AUTO_SNAPSHOT_TMP_FILENAME = "focus_settings_snapshot.json.tmp"
 
     private val snapshotMutex = Mutex()
+
+    fun buildSuggestedBackupFileName(nowMillis: Long = System.currentTimeMillis()): String {
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date(nowMillis))
+        return "FocusBlock_Backup_${stamp}.json"
+    }
 
     fun getSnapshotFile(context: Context): File =
         File(context.applicationContext.filesDir, AUTO_SNAPSHOT_FILENAME)
@@ -317,6 +330,7 @@ object FocusSettingsBackupManager {
                                 put("label", r.label)
                                 put("targetPackageName", r.targetPackageName)
                                 put("targetAppName", r.targetAppName)
+                                put("targetUrl", r.targetUrl)
                                 put("hour", r.hour)
                                 put("minute", r.minute)
                                 put("daysOfWeekCsv", r.daysOfWeekCsv)
@@ -535,12 +549,19 @@ object FocusSettingsBackupManager {
                 for (i in 0 until routinesArray.length()) {
                     val obj = routinesArray.optJSONObject(i) ?: continue
                     val pkg = obj.optString("targetPackageName", obj.optString("packageName", "")).trim()
-                    if (pkg.isEmpty()) continue
+                    val url = obj.optString("targetUrl", obj.optString("url", "")).trim()
+                    if (pkg.isEmpty() && url.isEmpty()) continue
+                    val fallbackName = if (url.isNotEmpty()) {
+                        AppRoutineScheduler.extractDisplayHost(url)
+                    } else {
+                        pkg
+                    }
                     add(
                         AppLaunchRoutineEntity(
                             label = obj.optString("label", ""),
                             targetPackageName = pkg,
-                            targetAppName = obj.optString("targetAppName", obj.optString("appName", pkg)),
+                            targetAppName = obj.optString("targetAppName", obj.optString("appName", fallbackName)),
+                            targetUrl = url,
                             hour = obj.optInt("hour", 8).coerceIn(0, 23),
                             minute = obj.optInt("minute", 0).coerceIn(0, 59),
                             daysOfWeekCsv = obj.optString("daysOfWeekCsv", ""),
@@ -653,5 +674,196 @@ object FocusSettingsBackupManager {
                 ),
             hasCustomTimerPrefs = restoredTimer != null && isCustomTimerPrefs(restoredTimer)
         )
+    }
+
+    /**
+     * Validates a FocusBlock backup JSON string and builds a [SettingsBackupSummary] preview
+     * without mutating the database.
+     */
+    fun parseBackupPreview(jsonText: String): SettingsBackupSummary {
+        val trimmed = jsonText.trim()
+        if (trimmed.isEmpty()) {
+            throw IllegalArgumentException("백업 파일이 비어 있습니다.")
+        }
+        val root = try {
+            JSONObject(trimmed)
+        } catch (err: Exception) {
+            throw IllegalArgumentException("올바른 JSON 백업 파일이 아닙니다.", err)
+        }
+
+        val appMarker = root.optString("app", "")
+        val hasKnownSection = root.has("quickBlock") ||
+            root.has("profiles") ||
+            root.has("earphoneAlarms") ||
+            root.has("appLaunchRoutines") ||
+            root.has("homeFolders") ||
+            root.has("blockedWebsites") ||
+            root.has("appPreferences")
+        if (appMarker != "FocusBlock" && !hasKnownSection) {
+            throw IllegalArgumentException("포커스블록 설정 백업 파일이 아닙니다.")
+        }
+
+        val quickPackagesCount = root.optJSONObject("quickBlock")
+            ?.optString("selectedPackagesCsv", "")
+            ?.split(",")
+            ?.map { it.trim() }
+            ?.count { it.isNotEmpty() } ?: 0
+
+        val allowlistCount = root.optJSONObject("globalAllowlist")
+            ?.optString("allowedPackagesCsv", "")
+            ?.split(",")
+            ?.map { it.trim() }
+            ?.count { it.isNotEmpty() } ?: 0
+
+        val profilesArray = root.optJSONArray("profiles")
+        val profilesCount = if (profilesArray != null) {
+            (0 until profilesArray.length()).count { idx ->
+                val obj = profilesArray.optJSONObject(idx)
+                obj != null && obj.optString("name", "").trim().isNotEmpty()
+            }
+        } else 0
+
+        val websitesArray = root.optJSONArray("blockedWebsites")
+        val websitesCount = if (websitesArray != null) {
+            (0 until websitesArray.length()).count { idx ->
+                val obj = websitesArray.optJSONObject(idx)
+                obj != null && obj.optString("pattern", "").trim().isNotEmpty()
+            }
+        } else 0
+
+        val alarmsArray = root.optJSONArray("earphoneAlarms")
+        val alarmsCount = if (alarmsArray != null) {
+            (0 until alarmsArray.length()).count { idx ->
+                alarmsArray.optJSONObject(idx) != null
+            }
+        } else 0
+
+        val routinesArray = root.optJSONArray("appLaunchRoutines")
+        val routinesCount = if (routinesArray != null) {
+            (0 until routinesArray.length()).count { idx ->
+                val obj = routinesArray.optJSONObject(idx)
+                obj != null && (
+                    obj.optString("targetPackageName", obj.optString("packageName", "")).trim().isNotEmpty() ||
+                        obj.optString("targetUrl", obj.optString("url", "")).trim().isNotEmpty()
+                    )
+            }
+        } else 0
+
+        val foldersArray = root.optJSONArray("homeFolders")
+        val foldersCount = if (foldersArray != null) {
+            (0 until foldersArray.length()).count { idx ->
+                val obj = foldersArray.optJSONObject(idx)
+                obj != null && obj.optString("name", "").trim().isNotEmpty()
+            }
+        } else 0
+
+        val trigObj = root.optJSONObject("contextTriggers")
+        val hasContextTriggers = trigObj != null && (
+            trigObj.optBoolean("triggerOnChargingAtNight", false) ||
+                trigObj.optBoolean("triggerOnEarphoneConnected", false) ||
+                trigObj.optBoolean("triggerOnWifiConnected", false)
+            )
+
+        val prefsObj = root.optJSONObject("appPreferences")
+        val hasCustomPrefs = prefsObj != null && (
+            prefsObj.optString("themeMode", AppThemeMode.SYSTEM.name) != AppThemeMode.SYSTEM.name ||
+                prefsObj.optString("colorTheme", AppColorTheme.COBALT.name) != AppColorTheme.COBALT.name ||
+                prefsObj.optString("lightColorTheme", "").isNotBlank() ||
+                prefsObj.optString("focusHomeTheme", FocusHomeTheme.MIDNIGHT.name) != FocusHomeTheme.MIDNIGHT.name ||
+                prefsObj.optString("homeBackgroundMode", HomeBackgroundMode.FOLLOW_APP_THEME.name) != HomeBackgroundMode.FOLLOW_APP_THEME.name ||
+                prefsObj.optString("customHomeColorHex", "").isNotBlank() ||
+                prefsObj.optString("appLanguage", AppLanguage.SYSTEM.name) != AppLanguage.SYSTEM.name
+            )
+
+        val timerObj = root.optJSONObject("earphoneTimerPrefs")
+        val hasCustomTimer = timerObj != null && (
+            timerObj.optString("label", "").isNotBlank() ||
+                timerObj.optLong("totalDurationMillis", 10 * 60_000L) != 10 * 60_000L ||
+                !timerObj.optBoolean("earphoneOnly", true) ||
+                timerObj.optBoolean("ringInSilentOrVibrate", false) ||
+                timerObj.optInt("volumePercent", 80) != 80
+            )
+
+        return SettingsBackupSummary(
+            quickBlockAppsCount = quickPackagesCount,
+            globalAllowlistCount = allowlistCount,
+            profilesCount = profilesCount,
+            websitesCount = websitesCount,
+            alarmsCount = alarmsCount,
+            homeFoldersCount = foldersCount,
+            appLaunchRoutinesCount = routinesCount,
+            hasContextTriggers = hasContextTriggers,
+            hasCustomPreferences = hasCustomPrefs,
+            hasCustomTimerPrefs = hasCustomTimer
+        )
+    }
+
+    /**
+     * Exports all FocusBlock settings to a user-selected Storage Access Framework document URI.
+     * Requires zero storage permissions.
+     */
+    suspend fun exportToUri(
+        context: Context,
+        repository: FocusRepository,
+        uri: Uri
+    ): SettingsBackupSummary = withContext(Dispatchers.IO) {
+        val (json, summary) = exportToJson(repository)
+        val output = runCatching {
+            context.contentResolver.openOutputStream(uri, "wt")
+        }.getOrNull() ?: context.contentResolver.openOutputStream(uri)
+            ?: throw IllegalStateException("선택한 위치에 백업 파일을 쓸 수 없습니다.")
+        output.use { stream ->
+            stream.write(json.toByteArray(Charsets.UTF_8))
+            stream.flush()
+        }
+        summary
+    }
+
+    /**
+     * Reads a UTF-8 JSON backup file from a Storage Access Framework document URI with a 4 MB cap.
+     */
+    suspend fun readBackupTextFromUri(
+        context: Context,
+        uri: Uri
+    ): String = withContext(Dispatchers.IO) {
+        val input = context.contentResolver.openInputStream(uri)
+            ?: throw IllegalStateException("선택한 파일을 열 수 없습니다.")
+        input.use { stream ->
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val read = stream.read(buffer)
+                if (read <= 0) break
+                total += read
+                if (total > MAX_BACKUP_FILE_BYTES) {
+                    throw IllegalArgumentException("백업 파일 크기가 너무 큽니다 (최대 4MB).")
+                }
+                out.write(buffer, 0, read)
+            }
+            out.toString(Charsets.UTF_8.name())
+        }
+    }
+
+    /**
+     * Restores all settings from a validated backup JSON string, cancels previously scheduled
+     * alarms & routines, refreshes the internal auto-snapshot, and reschedules all restored items.
+     */
+    suspend fun restoreFromJsonAndReschedule(
+        context: Context,
+        repository: FocusRepository,
+        jsonText: String
+    ): SettingsBackupSummary {
+        parseBackupPreview(jsonText)
+        val previousAlarms = repository.getAllEarphoneAlarms()
+        val previousRoutines = repository.getAllAppLaunchRoutines()
+        previousAlarms.forEach { EarphoneAlarmScheduler.cancelAlarm(context, it.id) }
+        previousRoutines.forEach { AppRoutineScheduler.cancelRoutine(context, it.id) }
+
+        val summary = importFromJson(repository, jsonText)
+        saveAutoSnapshot(context, repository)
+        EarphoneAlarmScheduler.rescheduleAllEnabled(context, repository)
+        AppRoutineScheduler.rescheduleAllEnabled(context, repository)
+        return summary
     }
 }

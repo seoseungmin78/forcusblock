@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.AppPreferencesEntity
 import com.example.service.FocusRuleEvaluator
+import com.example.ui.i18n.ProvideAppLanguage
 import com.example.ui.theme.FocusBlockTheme
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.MintAccent
@@ -81,29 +82,31 @@ class BlockShieldActivity : ComponentActivity() {
             val prefs by app.repository.appPreferences.collectAsStateWithLifecycle(
                 initialValue = AppPreferencesEntity()
             )
-            FocusBlockTheme(
-                darkTheme = true,
-                colorTheme = prefs.parsedColorTheme
-            ) {
-                BackHandler {
-                    navigateHomeOrClose(isPreview)
-                }
-                BlockShieldScreen(
-                    blockedAppName = blockedAppName,
-                    ruleName = ruleName,
-                    detailText = detailText,
-                    initialRemainingMillis = initialRemaining,
-                    enforceMindfulPause = mindfulPause,
-                    isPreview = isPreview,
-                    onGoHome = { navigateHomeOrClose(isPreview) },
-                    onOpenFocusBlock = {
-                        val openIntent = Intent(this, MainActivity::class.java).apply {
-                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                        }
-                        startActivity(openIntent)
-                        finish()
+            ProvideAppLanguage(language = prefs.parsedLanguage) {
+                FocusBlockTheme(
+                    darkTheme = true,
+                    colorTheme = prefs.parsedColorTheme
+                ) {
+                    BackHandler {
+                        navigateHomeOrClose(isPreview)
                     }
-                )
+                    BlockShieldScreen(
+                        blockedAppName = blockedAppName,
+                        ruleName = ruleName,
+                        detailText = detailText,
+                        initialRemainingMillis = initialRemaining,
+                        enforceMindfulPause = mindfulPause,
+                        isPreview = isPreview,
+                        onGoHome = { navigateHomeOrClose(isPreview) },
+                        onOpenFocusBlock = {
+                            val openIntent = Intent(this, MainActivity::class.java).apply {
+                                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                            }
+                            runCatching { startActivity(openIntent) }
+                            finish()
+                        }
+                    )
+                }
             }
         }
     }
@@ -114,7 +117,7 @@ class BlockShieldActivity : ComponentActivity() {
                 addCategory(Intent.CATEGORY_HOME)
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK
             }
-            startActivity(homeIntent)
+            runCatching { startActivity(homeIntent) }
         }
         finish()
     }

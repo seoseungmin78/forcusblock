@@ -8,6 +8,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -67,15 +69,18 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.i18n.tr
 import com.example.ui.theme.JetBrainsMonoFamily
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -83,6 +88,19 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
+
+private val WHEEL_ITEM_HEIGHT = 52.dp
+private val WHEEL_TOTAL_HEIGHT = WHEEL_ITEM_HEIGHT * 3 // 156.dp (top + center highlight + bottom)
+
+private val CENTERED_LINE_HEIGHT_STYLE = LineHeightStyle(
+    alignment = LineHeightStyle.Alignment.Center,
+    trim = LineHeightStyle.Trim.Both
+)
+
+@Suppress("DEPRECATION")
+private val NO_FONT_PADDING_PLATFORM_STYLE = PlatformTextStyle(
+    includeFontPadding = false
+)
 
 private enum class WheelFocusField {
     HOUR,
@@ -152,9 +170,8 @@ fun formatScheduleDurationSummary(
 }
 
 /**
- * Galaxy Clock-style infinite-scrolling wheel time picker (AM/PM + Hour 1..12 + Minute 00..59)
- * with haptic ticks. Tapping the centered hour/minute opens numeric keyboard input immediately;
- * pressing Back or Done closes the keyboard and returns cleanly to the wheel state.
+ * Galaxy Clock-style wheel time picker (snapping AM/PM wheel + Hour 1..12 + Minute 00..59)
+ * with pixel-aligned center slot, haptic ticks, and instant keyboard entry on tapping centered digits.
  */
 @Composable
 fun AlarmWheelTimePicker(
@@ -184,15 +201,20 @@ fun AlarmWheelTimePicker(
 
     val primaryTextColor = if (darkHeroStyle) Color.White else MaterialTheme.colorScheme.onSurface
     val mutedTextColor = if (darkHeroStyle) {
-        Color.White.copy(alpha = 0.40f)
+        Color.White.copy(alpha = 0.42f)
     } else {
-        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.48f)
     }
     val accentColor = MaterialTheme.colorScheme.primary
     val highlightBandColor = if (darkHeroStyle) {
-        Color.White.copy(alpha = 0.10f)
+        Color.White.copy(alpha = 0.11f)
     } else {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f)
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.46f)
+    }
+    val highlightBorderColor = if (darkHeroStyle) {
+        accentColor.copy(alpha = 0.34f)
+    } else {
+        accentColor.copy(alpha = 0.24f)
     }
     val chipContainerColor = if (darkHeroStyle) {
         Color.White.copy(alpha = 0.09f)
@@ -225,8 +247,8 @@ fun AlarmWheelTimePicker(
     ) {
         PickerModeHeaderRow(
             useKeyboardInput = useKeyboardInput,
-            hintWheel = "휠로 돌리거나 숫자를 눌러 키보드 입력",
-            hintKeyboard = "입력 후 완료 또는 뒤로가기를 누르면 휠로 돌아갑니다",
+            hintWheel = tr("휠 스크롤 · 숫자 탭 입력", "Scroll wheel · tap digit"),
+            hintKeyboard = tr("완료 또는 뒤로가기로 적용", "Done or Back to apply"),
             darkHeroStyle = darkHeroStyle,
             accentColor = accentColor,
             chipContainerColor = chipContainerColor,
@@ -249,16 +271,18 @@ fun AlarmWheelTimePicker(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(144.dp)
+                        .height(WHEEL_TOTAL_HEIGHT)
                         .nestedScroll(consumeVerticalScroll),
                     contentAlignment = Alignment.Center
                 ) {
+                    // Centered highlight band aligned identically to the middle row of every wheel
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .height(WHEEL_ITEM_HEIGHT)
+                            .clip(RoundedCornerShape(16.dp))
                             .background(highlightBandColor)
+                            .border(1.dp, highlightBorderColor, RoundedCornerShape(16.dp))
                     )
 
                     Row(
@@ -268,36 +292,28 @@ fun AlarmWheelTimePicker(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.width(68.dp)
-                        ) {
-                            WheelAmPmButton(
-                                label = "오전",
-                                selected = !isPm,
-                                darkHeroStyle = darkHeroStyle,
-                                onClick = {
-                                    if (latestIsPm) {
-                                        latestOnTimeChange(latestHour24 - 12, latestMinute)
+                        AmPmWheel(
+                            isPm = isPm,
+                            wheelKey = wheelKey,
+                            primaryTextColor = primaryTextColor,
+                            mutedTextColor = mutedTextColor,
+                            onPmChange = { newIsPm ->
+                                if (newIsPm != latestIsPm) {
+                                    val nextHour24 = if (newIsPm) {
+                                        (latestHour24 % 12) + 12
+                                    } else {
+                                        latestHour24 % 12
                                     }
-                                },
-                                testTag = "${testTagPrefix}_am"
-                            )
-                            WheelAmPmButton(
-                                label = "오후",
-                                selected = isPm,
-                                darkHeroStyle = darkHeroStyle,
-                                onClick = {
-                                    if (!latestIsPm) {
-                                        latestOnTimeChange(latestHour24 + 12, latestMinute)
-                                    }
-                                },
-                                testTag = "${testTagPrefix}_pm"
-                            )
-                        }
+                                    latestOnTimeChange(nextHour24, latestMinute)
+                                }
+                            },
+                            testTagPrefix = testTagPrefix,
+                            modifier = Modifier
+                                .width(76.dp)
+                                .height(WHEEL_TOTAL_HEIGHT)
+                        )
 
-                        Spacer(modifier = Modifier.width(12.dp))
+                        Spacer(modifier = Modifier.width(10.dp))
 
                         CircularNumberWheel(
                             values = remember { (1..12).toList() },
@@ -313,20 +329,14 @@ fun AlarmWheelTimePicker(
                                 }
                             },
                             modifier = Modifier
-                                .width(78.dp)
-                                .height(144.dp)
+                                .width(80.dp)
+                                .height(WHEEL_TOTAL_HEIGHT)
                                 .testTag("${testTagPrefix}_hour_wheel")
                         )
 
-                        Text(
-                            text = ":",
-                            style = MaterialTheme.typography.headlineLarge.copy(
-                                fontFamily = JetBrainsMonoFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 32.sp
-                            ),
+                        WheelColonSeparator(
                             color = accentColor,
-                            modifier = Modifier.padding(horizontal = 4.dp)
+                            modifier = Modifier.width(20.dp)
                         )
 
                         CircularNumberWheel(
@@ -342,8 +352,8 @@ fun AlarmWheelTimePicker(
                                 }
                             },
                             modifier = Modifier
-                                .width(78.dp)
-                                .height(144.dp)
+                                .width(80.dp)
+                                .height(WHEEL_TOTAL_HEIGHT)
                                 .testTag("${testTagPrefix}_minute_wheel")
                         )
                     }
@@ -364,11 +374,17 @@ fun AlarmWheelTimePicker(
         }
 
         if (showQuickMinuteChips) {
+            val quickLabels = listOf(
+                0 to tr("00분", ":00"),
+                15 to tr("15분", ":15"),
+                30 to tr("30분", ":30"),
+                45 to tr("45분", ":45")
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
             ) {
-                listOf(0 to "00분", 15 to "15분", 30 to "30분", 45 to "45분").forEach { (targetMin, label) ->
+                quickLabels.forEach { (targetMin, label) ->
                     val selected = normalizedMinute == targetMin
                     Surface(
                         color = if (selected) {
@@ -394,14 +410,17 @@ fun AlarmWheelTimePicker(
                     ) {
                         Text(
                             text = label,
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                platformStyle = NO_FONT_PADDING_PLATFORM_STYLE,
+                                lineHeightStyle = CENTERED_LINE_HEIGHT_STYLE
+                            ),
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             color = if (selected) {
                                 if (darkHeroStyle) Color.White else MaterialTheme.colorScheme.onPrimaryContainer
                             } else {
                                 chipTextColor
                             },
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                         )
                     }
                 }
@@ -444,9 +463,9 @@ fun DurationWheelTimePicker(
 
     val primaryTextColor = if (darkHeroStyle) Color.White else MaterialTheme.colorScheme.onSurface
     val mutedTextColor = if (darkHeroStyle) {
-        Color.White.copy(alpha = 0.36f)
+        Color.White.copy(alpha = 0.40f)
     } else {
-        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f)
+        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.46f)
     }
     val headerLabelColor = if (darkHeroStyle) {
         Color.White.copy(alpha = 0.72f)
@@ -455,9 +474,14 @@ fun DurationWheelTimePicker(
     }
     val accentColor = MaterialTheme.colorScheme.primary
     val highlightBandColor = if (darkHeroStyle) {
-        Color.White.copy(alpha = 0.10f)
+        Color.White.copy(alpha = 0.11f)
     } else {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.46f)
+    }
+    val highlightBorderColor = if (darkHeroStyle) {
+        accentColor.copy(alpha = 0.34f)
+    } else {
+        accentColor.copy(alpha = 0.24f)
     }
     val chipContainerColor = if (darkHeroStyle) {
         Color.White.copy(alpha = 0.09f)
@@ -487,8 +511,8 @@ fun DurationWheelTimePicker(
     ) {
         PickerModeHeaderRow(
             useKeyboardInput = useKeyboardInput,
-            hintWheel = "휠로 돌리거나 숫자를 눌러 키보드 입력",
-            hintKeyboard = "입력 후 완료 또는 뒤로가기를 누르면 휠로 돌아갑니다",
+            hintWheel = tr("휠 스크롤 · 숫자 탭 입력", "Scroll wheel · tap digit"),
+            hintKeyboard = tr("완료 또는 뒤로가기로 적용", "Done or Back to apply"),
             darkHeroStyle = darkHeroStyle,
             accentColor = accentColor,
             chipContainerColor = chipContainerColor,
@@ -508,6 +532,7 @@ fun DurationWheelTimePicker(
             label = "duration_wheel_mode"
         ) { keyboardMode ->
             if (!keyboardMode) {
+                val colWidth = if (showSeconds) 80.dp else 96.dp
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -519,18 +544,17 @@ fun DurationWheelTimePicker(
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val colWidth = if (showSeconds) 80.dp else 96.dp
                         Text(
-                            text = "시간",
+                            text = tr("시간", "Hr"),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = headerLabelColor,
                             textAlign = TextAlign.Center,
                             modifier = Modifier.width(colWidth)
                         )
-                        Spacer(modifier = Modifier.width(18.dp))
+                        Spacer(modifier = Modifier.width(20.dp))
                         Text(
-                            text = "분",
+                            text = tr("분", "Min"),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = headerLabelColor,
@@ -538,9 +562,9 @@ fun DurationWheelTimePicker(
                             modifier = Modifier.width(colWidth)
                         )
                         if (showSeconds) {
-                            Spacer(modifier = Modifier.width(18.dp))
+                            Spacer(modifier = Modifier.width(20.dp))
                             Text(
-                                text = "초",
+                                text = tr("초", "Sec"),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = headerLabelColor,
@@ -553,16 +577,17 @@ fun DurationWheelTimePicker(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(144.dp)
+                            .height(WHEEL_TOTAL_HEIGHT)
                             .nestedScroll(consumeVerticalScroll),
                         contentAlignment = Alignment.Center
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(48.dp)
-                                .clip(RoundedCornerShape(14.dp))
+                                .height(WHEEL_ITEM_HEIGHT)
+                                .clip(RoundedCornerShape(16.dp))
                                 .background(highlightBandColor)
+                                .border(1.dp, highlightBorderColor, RoundedCornerShape(16.dp))
                         )
 
                         Row(
@@ -570,7 +595,6 @@ fun DurationWheelTimePicker(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center
                         ) {
-                            val colWidth = if (showSeconds) 80.dp else 96.dp
                             CircularNumberWheel(
                                 values = hourValues,
                                 selectedValue = clampedHours,
@@ -585,20 +609,13 @@ fun DurationWheelTimePicker(
                                 },
                                 modifier = Modifier
                                     .width(colWidth)
-                                    .height(144.dp)
+                                    .height(WHEEL_TOTAL_HEIGHT)
                                     .testTag("${testTagPrefix}_hours_wheel")
                             )
 
-                            Text(
-                                text = ":",
-                                style = MaterialTheme.typography.headlineLarge.copy(
-                                    fontFamily = JetBrainsMonoFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 30.sp
-                                ),
+                            WheelColonSeparator(
                                 color = accentColor,
-                                modifier = Modifier.width(18.dp),
-                                textAlign = TextAlign.Center
+                                modifier = Modifier.width(20.dp)
                             )
 
                             CircularNumberWheel(
@@ -615,21 +632,14 @@ fun DurationWheelTimePicker(
                                 },
                                 modifier = Modifier
                                     .width(colWidth)
-                                    .height(144.dp)
+                                    .height(WHEEL_TOTAL_HEIGHT)
                                     .testTag("${testTagPrefix}_minutes_wheel")
                             )
 
                             if (showSeconds) {
-                                Text(
-                                    text = ":",
-                                    style = MaterialTheme.typography.headlineLarge.copy(
-                                        fontFamily = JetBrainsMonoFamily,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 30.sp
-                                    ),
+                                WheelColonSeparator(
                                     color = accentColor,
-                                    modifier = Modifier.width(18.dp),
-                                    textAlign = TextAlign.Center
+                                    modifier = Modifier.width(20.dp)
                                 )
 
                                 CircularNumberWheel(
@@ -646,7 +656,7 @@ fun DurationWheelTimePicker(
                                     },
                                     modifier = Modifier
                                         .width(colWidth)
-                                        .height(144.dp)
+                                        .height(WHEEL_TOTAL_HEIGHT)
                                         .testTag("${testTagPrefix}_seconds_wheel")
                                 )
                             }
@@ -668,6 +678,39 @@ fun DurationWheelTimePicker(
                     testTagPrefix = testTagPrefix
                 )
             }
+        }
+    }
+}
+
+/**
+ * Geometrically centered colon separator (two circular dots) so the colon never suffers from
+ * font-baseline offset relative to tabular wheel numerals.
+ */
+@Composable
+private fun WheelColonSeparator(
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier.height(WHEEL_ITEM_HEIGHT),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(4.5.dp)
+                    .clip(CircleShape)
+                    .background(color)
+            )
+            Box(
+                modifier = Modifier
+                    .size(4.5.dp)
+                    .clip(CircleShape)
+                    .background(color)
+            )
         }
     }
 }
@@ -744,10 +787,131 @@ private fun PickerModeHeaderRow(
                     modifier = Modifier.size(14.dp)
                 )
                 Text(
-                    text = if (useKeyboardInput) "완료" else "키보드 입력",
+                    text = if (useKeyboardInput) tr("완료", "Done") else tr("키보드 입력", "Keyboard"),
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = if (darkHeroStyle) Color.White else MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 2-item snapping wheel column for AM/PM ("오전" / "오후"), aligned dead-center inside the
+ * exact same [WHEEL_ITEM_HEIGHT] center highlight slot as the hour and minute wheels.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun AmPmWheel(
+    isPm: Boolean,
+    wheelKey: Any,
+    primaryTextColor: Color,
+    mutedTextColor: Color,
+    onPmChange: (Boolean) -> Unit,
+    testTagPrefix: String,
+    modifier: Modifier = Modifier
+) {
+    val amLabel = tr("오전", "AM")
+    val pmLabel = tr("오후", "PM")
+    val labels = remember(amLabel, pmLabel) { listOf(amLabel, pmLabel) }
+    val targetIndex = if (isPm) 1 else 0
+
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = targetIndex)
+    val flingBehavior = rememberSnapFlingBehavior(lazyListState = listState)
+    val haptic = LocalHapticFeedback.current
+
+    val latestIsPm by rememberUpdatedState(isPm)
+    val latestOnPmChange by rememberUpdatedState(onPmChange)
+
+    val centeredIndex by remember(listState) {
+        derivedStateOf {
+            val layoutInfo = listState.layoutInfo
+            if (layoutInfo.visibleItemsInfo.isEmpty()) {
+                listState.firstVisibleItemIndex.coerceIn(0, 1)
+            } else {
+                val viewportCenter = (layoutInfo.viewportStartOffset + layoutInfo.viewportEndOffset) / 2
+                layoutInfo.visibleItemsInfo.minByOrNull { item ->
+                    abs((item.offset + item.size / 2) - viewportCenter)
+                }?.index?.coerceIn(0, 1) ?: listState.firstVisibleItemIndex.coerceIn(0, 1)
+            }
+        }
+    }
+
+    var lastWheelKey by remember { mutableStateOf(wheelKey) }
+    var isSyncingProgrammatically by remember { mutableStateOf(false) }
+
+    LaunchedEffect(targetIndex, wheelKey) {
+        val keyChanged = wheelKey != lastWheelKey
+        lastWheelKey = wheelKey
+        if (centeredIndex != targetIndex || keyChanged) {
+            isSyncingProgrammatically = true
+            try {
+                if (keyChanged) {
+                    listState.scrollToItem(targetIndex)
+                } else {
+                    listState.animateScrollToItem(targetIndex)
+                }
+            } finally {
+                isSyncingProgrammatically = false
+            }
+        }
+    }
+
+    LaunchedEffect(listState) {
+        snapshotFlow { centeredIndex }
+            .distinctUntilChanged()
+            .drop(1)
+            .collect { idx ->
+                if (!isSyncingProgrammatically) {
+                    val newPm = idx == 1
+                    if (newPm != latestIsPm) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        latestOnPmChange(newPm)
+                    }
+                }
+            }
+    }
+
+    LazyColumn(
+        state = listState,
+        flingBehavior = flingBehavior,
+        contentPadding = PaddingValues(vertical = WHEEL_ITEM_HEIGHT),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+    ) {
+        items(count = 2) { index ->
+            val isCentered = centeredIndex == index
+            val tag = if (index == 0) "${testTagPrefix}_am" else "${testTagPrefix}_pm"
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(WHEEL_ITEM_HEIGHT)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable {
+                        val newPm = index == 1
+                        if (newPm != latestIsPm) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            latestOnPmChange(newPm)
+                        }
+                    }
+                    .testTag(tag),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = labels[index],
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = if (isCentered) FontWeight.Bold else FontWeight.Medium,
+                        fontSize = if (isCentered) 20.sp else 15.sp,
+                        lineHeight = if (isCentered) 20.sp else 15.sp,
+                        platformStyle = NO_FONT_PADDING_PLATFORM_STYLE,
+                        lineHeightStyle = CENTERED_LINE_HEIGHT_STYLE
+                    ),
+                    color = if (isCentered) primaryTextColor else mutedTextColor,
+                    maxLines = 1,
+                    softWrap = false,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.alpha(if (isCentered) 1f else 0.65f)
                 )
             }
         }
@@ -769,15 +933,14 @@ private fun WheelAmPmButton(
         else -> MaterialTheme.colorScheme.surface
     }
     val borderColor = when {
-        selected && darkHeroStyle -> MaterialTheme.colorScheme.primary
         selected -> MaterialTheme.colorScheme.primary
-        darkHeroStyle -> Color.White.copy(alpha = 0.12f)
+        darkHeroStyle -> Color.White.copy(alpha = 0.14f)
         else -> MaterialTheme.colorScheme.outlineVariant
     }
     val textColor = when {
         selected && darkHeroStyle -> Color.White
         selected -> MaterialTheme.colorScheme.onPrimary
-        darkHeroStyle -> Color.White.copy(alpha = 0.62f)
+        darkHeroStyle -> Color.White.copy(alpha = 0.68f)
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
@@ -792,14 +955,24 @@ private fun WheelAmPmButton(
             .clickable(onClick = onClick)
             .testTag(testTag)
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = textColor,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(vertical = 10.dp)
-        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 10.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    platformStyle = NO_FONT_PADDING_PLATFORM_STYLE,
+                    lineHeightStyle = CENTERED_LINE_HEIGHT_STYLE
+                ),
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = textColor,
+                textAlign = TextAlign.Center,
+                maxLines = 1
+            )
+        }
     }
 }
 
@@ -893,7 +1066,7 @@ private fun CircularNumberWheel(
     LazyColumn(
         state = listState,
         flingBehavior = flingBehavior,
-        contentPadding = PaddingValues(vertical = 48.dp),
+        contentPadding = PaddingValues(vertical = WHEEL_ITEM_HEIGHT),
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
     ) {
@@ -904,8 +1077,8 @@ private fun CircularNumberWheel(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .height(WHEEL_ITEM_HEIGHT)
+                    .clip(RoundedCornerShape(12.dp))
                     .clickable {
                         if (isCentered) {
                             onCenterClick()
@@ -922,10 +1095,17 @@ private fun CircularNumberWheel(
                     style = MaterialTheme.typography.headlineMedium.copy(
                         fontFamily = JetBrainsMonoFamily,
                         fontWeight = if (isCentered) FontWeight.Bold else FontWeight.Medium,
-                        fontSize = if (isCentered) 30.sp else 20.sp
+                        fontSize = if (isCentered) 28.sp else 19.sp,
+                        lineHeight = if (isCentered) 28.sp else 19.sp,
+                        fontFeatureSettings = "tnum",
+                        platformStyle = NO_FONT_PADDING_PLATFORM_STYLE,
+                        lineHeightStyle = CENTERED_LINE_HEIGHT_STYLE
                     ),
                     color = if (isCentered) primaryTextColor else mutedTextColor,
-                    modifier = Modifier.alpha(if (isCentered) 1f else 0.72f)
+                    maxLines = 1,
+                    softWrap = false,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.alpha(if (isCentered) 1f else 0.62f)
                 )
             }
         }
@@ -1003,7 +1183,6 @@ private fun DirectKeyboardTimeInputRow(
     AutoReturnToWheelOnImeClose(onCommitAndClose = commitAndFinish)
 
     LaunchedEffect(Unit) {
-        // Brief yield so AnimatedContent attaches the field before requesting IME focus
         delay(60L)
         runCatching {
             when (initialFocusField) {
@@ -1030,24 +1209,26 @@ private fun DirectKeyboardTimeInputRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(144.dp)
+            .height(WHEEL_TOTAL_HEIGHT)
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.width(68.dp)
+            modifier = Modifier
+                .width(68.dp)
+                .padding(top = 6.dp)
         ) {
             WheelAmPmButton(
-                label = "오전",
+                label = tr("오전", "AM"),
                 selected = !isPm,
                 darkHeroStyle = darkHeroStyle,
                 onClick = { if (isPm) onTimeChange(hour24 - 12, minute) },
                 testTag = "${testTagPrefix}_kb_am"
             )
             WheelAmPmButton(
-                label = "오후",
+                label = tr("오후", "PM"),
                 selected = isPm,
                 darkHeroStyle = darkHeroStyle,
                 onClick = { if (!isPm) onTimeChange(hour24 + 12, minute) },
@@ -1073,11 +1254,12 @@ private fun DirectKeyboardTimeInputRow(
                     }
                 }
             },
-            label = { Text("시") },
+            label = { Text(tr("시", "Hr")) },
             singleLine = true,
             textStyle = MaterialTheme.typography.headlineSmall.copy(
                 fontFamily = JetBrainsMonoFamily,
                 fontWeight = FontWeight.Bold,
+                fontFeatureSettings = "tnum",
                 textAlign = TextAlign.Center
             ),
             keyboardOptions = KeyboardOptions(
@@ -1093,7 +1275,7 @@ private fun DirectKeyboardTimeInputRow(
             colors = fieldColors,
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier
-                .width(88.dp)
+                .width(86.dp)
                 .focusRequester(hourFocusRequester)
                 .onFocusChanged { state ->
                     if (state.isFocused) {
@@ -1103,14 +1285,11 @@ private fun DirectKeyboardTimeInputRow(
                 .testTag("${testTagPrefix}_hour_input")
         )
 
-        Text(
-            text = ":",
-            style = MaterialTheme.typography.headlineMedium.copy(
-                fontFamily = JetBrainsMonoFamily,
-                fontWeight = FontWeight.Bold
-            ),
+        WheelColonSeparator(
             color = accentColor,
-            modifier = Modifier.padding(horizontal = 6.dp)
+            modifier = Modifier
+                .padding(top = 6.dp)
+                .width(20.dp)
         )
 
         OutlinedTextField(
@@ -1126,11 +1305,12 @@ private fun DirectKeyboardTimeInputRow(
                     onTimeChange(hour24, parsed)
                 }
             },
-            label = { Text("분") },
+            label = { Text(tr("분", "Min")) },
             singleLine = true,
             textStyle = MaterialTheme.typography.headlineSmall.copy(
                 fontFamily = JetBrainsMonoFamily,
                 fontWeight = FontWeight.Bold,
+                fontFeatureSettings = "tnum",
                 textAlign = TextAlign.Center
             ),
             keyboardOptions = KeyboardOptions(
@@ -1143,7 +1323,7 @@ private fun DirectKeyboardTimeInputRow(
             colors = fieldColors,
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier
-                .width(88.dp)
+                .width(86.dp)
                 .focusRequester(minuteFocusRequester)
                 .onFocusChanged { state ->
                     if (state.isFocused) {
@@ -1227,7 +1407,7 @@ private fun DirectKeyboardDurationInputRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(144.dp),
+            .height(WHEEL_TOTAL_HEIGHT),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {
@@ -1244,11 +1424,12 @@ private fun DirectKeyboardDurationInputRow(
                     onDurationChange(parsed.coerceIn(0, maxHours), minutes, seconds)
                 }
             },
-            label = { Text("시간") },
+            label = { Text(tr("시간", "Hr")) },
             singleLine = true,
             textStyle = MaterialTheme.typography.headlineSmall.copy(
                 fontFamily = JetBrainsMonoFamily,
                 fontWeight = FontWeight.Bold,
+                fontFeatureSettings = "tnum",
                 textAlign = TextAlign.Center
             ),
             keyboardOptions = KeyboardOptions(
@@ -1272,14 +1453,11 @@ private fun DirectKeyboardDurationInputRow(
                 .testTag("${testTagPrefix}_kb_hours")
         )
 
-        Text(
-            text = ":",
-            style = MaterialTheme.typography.headlineMedium.copy(
-                fontFamily = JetBrainsMonoFamily,
-                fontWeight = FontWeight.Bold
-            ),
+        WheelColonSeparator(
             color = accentColor,
-            modifier = Modifier.padding(horizontal = 4.dp)
+            modifier = Modifier
+                .padding(top = 6.dp)
+                .width(18.dp)
         )
 
         OutlinedTextField(
@@ -1295,11 +1473,12 @@ private fun DirectKeyboardDurationInputRow(
                     onDurationChange(hours, parsed.coerceIn(0, 59), seconds)
                 }
             },
-            label = { Text("분") },
+            label = { Text(tr("분", "Min")) },
             singleLine = true,
             textStyle = MaterialTheme.typography.headlineSmall.copy(
                 fontFamily = JetBrainsMonoFamily,
                 fontWeight = FontWeight.Bold,
+                fontFeatureSettings = "tnum",
                 textAlign = TextAlign.Center
             ),
             keyboardOptions = KeyboardOptions(
@@ -1330,14 +1509,11 @@ private fun DirectKeyboardDurationInputRow(
         )
 
         if (showSeconds) {
-            Text(
-                text = ":",
-                style = MaterialTheme.typography.headlineMedium.copy(
-                    fontFamily = JetBrainsMonoFamily,
-                    fontWeight = FontWeight.Bold
-                ),
+            WheelColonSeparator(
                 color = accentColor,
-                modifier = Modifier.padding(horizontal = 4.dp)
+                modifier = Modifier
+                    .padding(top = 6.dp)
+                    .width(18.dp)
             )
 
             OutlinedTextField(
@@ -1353,11 +1529,12 @@ private fun DirectKeyboardDurationInputRow(
                         onDurationChange(hours, minutes, parsed.coerceIn(0, 59))
                     }
                 },
-                label = { Text("초") },
+                label = { Text(tr("초", "Sec")) },
                 singleLine = true,
                 textStyle = MaterialTheme.typography.headlineSmall.copy(
                     fontFamily = JetBrainsMonoFamily,
                     fontWeight = FontWeight.Bold,
+                    fontFeatureSettings = "tnum",
                     textAlign = TextAlign.Center
                 ),
                 keyboardOptions = KeyboardOptions(

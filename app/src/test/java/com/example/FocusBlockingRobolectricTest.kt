@@ -1001,6 +1001,300 @@ class FocusBlockingRobolectricTest {
         assertFalse("RoutineLaunchActivity should stay visible with fallback handoff UI if target app isn't launched immediately", controller.get().isFinishing)
         controller.pause().stop().destroy()
     }
+
+    @Test(timeout = 15_000)
+    fun linkRoutine_normalizesUrlsPersistsInRoomV12AndRecoversFromSnapshot() = runBlocking {
+        assertEquals(
+            "https://portal.korea.ac.kr/login",
+            com.example.service.AppRoutineScheduler.normalizeRoutineUrl("portal.korea.ac.kr/login")
+        )
+        assertEquals(
+            "https://example.com",
+            com.example.service.AppRoutineScheduler.normalizeRoutineUrl("  HTTPS://example.com  ")
+        )
+        assertEquals(
+            "http://localhost:8080/check",
+            com.example.service.AppRoutineScheduler.normalizeRoutineUrl("http://localhost:8080/check")
+        )
+        assertEquals(null, com.example.service.AppRoutineScheduler.normalizeRoutineUrl(""))
+        assertEquals(null, com.example.service.AppRoutineScheduler.normalizeRoutineUrl("not a url"))
+        assertEquals(null, com.example.service.AppRoutineScheduler.normalizeRoutineUrl("javascript:alert(1)"))
+        assertEquals(null, com.example.service.AppRoutineScheduler.normalizeRoutineUrl("file:///etc/passwd"))
+        assertEquals(null, com.example.service.AppRoutineScheduler.normalizeRoutineUrl("intent://scan"))
+
+        val linkRoutine = com.example.data.local.AppLaunchRoutineEntity(
+            label = "학교 LMS 출석",
+            targetPackageName = "",
+            targetAppName = "lms.univ.ac.kr",
+            targetUrl = "https://lms.univ.ac.kr/attendance",
+            hour = 9,
+            minute = 0,
+            daysOfWeekCsv = "1,3,5",
+            isEnabled = true,
+            wakeScreenWhenLocked = true
+        )
+        assertTrue(linkRoutine.isLinkRoutine)
+        assertTrue(linkRoutine.hasValidTarget)
+        assertEquals("lms.univ.ac.kr", linkRoutine.displayTargetTitle)
+
+        val savedId = app.repository.upsertAppLaunchRoutine(linkRoutine)
+        assertTrue(savedId > 0L)
+        val stored = app.repository.getAppLaunchRoutineById(savedId)!!
+        assertEquals("https://lms.univ.ac.kr/attendance", stored.targetUrl)
+        assertTrue(stored.isLinkRoutine)
+
+        val triggerAt = com.example.service.AppRoutineScheduler.scheduleRoutine(app, stored)
+        assertTrue("Link routine must schedule in the future", (triggerAt ?: 0L) > System.currentTimeMillis())
+
+        com.example.service.FocusSettingsBackupManager.saveAutoSnapshot(app, app.repository)
+        AppDatabase.resetForTesting()
+        app.getDatabasePath("focus_block.db").delete()
+
+        val freshRepo = com.example.data.repository.FocusRepository(AppDatabase.getInstance(app).focusDao())
+        val restored = com.example.service.FocusSettingsBackupManager.verifyAndAutoRestoreIfNeeded(app, freshRepo)
+        assertTrue("Snapshot containing link routine must auto-restore", restored)
+
+        val restoredRoutines = freshRepo.getAllAppLaunchRoutines()
+        assertEquals(1, restoredRoutines.size)
+        assertEquals("https://lms.univ.ac.kr/attendance", restoredRoutines.first().targetUrl)
+        assertTrue(restoredRoutines.first().isLinkRoutine)
+        assertEquals("학교 LMS 출석", restoredRoutines.first().label)
+
+        com.example.service.AppRoutineScheduler.cancelRoutine(app, savedId)
+    }
+
+    @Test(timeout = 15_000)
+    fun routineLaunchActivity_rendersLinkRoutinePreviewCleanly() {
+        val intent = android.content.Intent(app, RoutineLaunchActivity::class.java).apply {
+            putExtra(RoutineLaunchActivity.EXTRA_ROUTINE_ID, 77L)
+            putExtra(RoutineLaunchActivity.EXTRA_TARGET_URL, "https://lms.univ.ac.kr/attendance")
+            putExtra(RoutineLaunchActivity.EXTRA_TARGET_APP_NAME, "lms.univ.ac.kr")
+            putExtra(RoutineLaunchActivity.EXTRA_ROUTINE_LABEL, "출석 페이지 열기")
+            putExtra(RoutineLaunchActivity.EXTRA_WAKE_WHEN_LOCKED, true)
+            putExtra(RoutineLaunchActivity.EXTRA_PREVIEW_MODE, true)
+        }
+        val controller = Robolectric.buildActivity(RoutineLaunchActivity::class.java, intent)
+            .create()
+            .start()
+            .resume()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertFalse(controller.get().isFinishing)
+        controller.pause().stop().destroy()
+    }
+
+    @Test(timeout = 15_000)
+    fun strictTamperDetector_detectsUninstallForceStopAccessibilityAndAdminRevokeOnlyForFocusBlock() {
+        val myPkg = app.packageName
+
+        // 1. Uninstall attempt in Package Installer
+        assertEquals(
+            com.example.service.StrictTamperDetector.TamperReason.UNINSTALL,
+            com.example.service.StrictTamperDetector.detectTamperReason(
+                packageName = "com.google.android.packageinstaller",
+                visibleTexts = listOf("포커스블록", "이 앱을 제거하시겠습니까?", "제거", "취소"),
+                selfPackageName = myPkg
+            )
+        )
+
+        // 2. Force stop in Android Settings App Info for FocusBlock
+        assertEquals(
+            com.example.service.StrictTamperDetector.TamperReason.FORCE_STOP,
+            com.example.service.StrictTamperDetector.detectTamperReason(
+                packageName = "com.android.settings",
+                visibleTexts = listOf("애플리케이션 정보", "포커스블록", "강제 중지", "저장공간"),
+                selfPackageName = myPkg
+            )
+        )
+
+        // 3. Accessibility service toggle screen for FocusBlock
+        assertEquals(
+            com.example.service.StrictTamperDetector.TamperReason.ACCESSIBILITY_REVOKE,
+            com.example.service.StrictTamperDetector.detectTamperReason(
+                packageName = "com.android.settings",
+                visibleTexts = listOf("접근성", "포커스블록", "사용 안 함"),
+                selfPackageName = myPkg
+            )
+        )
+
+        // 4. Device Admin deactivation screen for FocusBlock
+        assertEquals(
+            com.example.service.StrictTamperDetector.TamperReason.DEVICE_ADMIN_REVOKE,
+            com.example.service.StrictTamperDetector.detectTamperReason(
+                packageName = "com.android.settings",
+                visibleTexts = listOf("기기 관리자 앱", "FocusBlock", "비활성화"),
+                selfPackageName = myPkg
+            )
+        )
+
+        // 5. Unrelated Settings screen (Wi-Fi / Sound) must NOT trigger
+        assertEquals(
+            null,
+            com.example.service.StrictTamperDetector.detectTamperReason(
+                packageName = "com.android.settings",
+                visibleTexts = listOf("Wi-Fi", "연결됨", "소리 및 진동"),
+                selfPackageName = myPkg
+            )
+        )
+
+        // 6. Uninstalling another app (not FocusBlock) must NOT trigger
+        assertEquals(
+            null,
+            com.example.service.StrictTamperDetector.detectTamperReason(
+                packageName = "com.google.android.packageinstaller",
+                visibleTexts = listOf("YouTube", "이 앱을 제거하시겠습니까?", "제거"),
+                selfPackageName = myPkg
+            )
+        )
+
+        // 7. Non-settings app mentioning FocusBlock must NOT trigger
+        assertEquals(
+            null,
+            com.example.service.StrictTamperDetector.detectTamperReason(
+                packageName = "com.kakao.talk",
+                visibleTexts = listOf("포커스블록", "강제 중지", "삭제"),
+                selfPackageName = myPkg
+            )
+        )
+    }
+
+    @Test(timeout = 15_000)
+    fun strictModePreventTampering_persistsInRoomV13AndEnforcesOnlyWhenLockedAndEnabled() = runBlocking {
+        // Unlocked by default -> must NOT trigger
+        val blockedWhileUnlocked = service.evaluateStrictTamperAndEnforce(
+            candidatePkg = "com.android.settings",
+            visibleTexts = listOf("애플리케이션 정보", "포커스블록", "강제 중지")
+        )
+        assertFalse("Tamper guard must not trigger while Strict Mode is unlocked", blockedWhileUnlocked)
+
+        // Activate Strict Mode with preventTampering = true
+        app.repository.activateStrictMode(
+            durationMillis = 60 * 60_000L,
+            lockProfiles = true,
+            lockQuickBlock = true,
+            enforceMindfulPause = true,
+            preventTampering = true
+        )
+        val storedStrict = app.repository.getStrictModeStateSnapshot()
+        assertTrue(storedStrict.preventTampering)
+        assertTrue(storedStrict.isCurrentlyLocked(System.currentTimeMillis()))
+
+        val blockedWhileLocked = service.evaluateStrictTamperAndEnforce(
+            candidatePkg = "com.android.settings",
+            visibleTexts = listOf("애플리케이션 정보", "포커스블록", "강제 중지")
+        )
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("Tamper guard must block FocusBlock force-stop while Strict Mode is locked", blockedWhileLocked)
+        service.overlayManager.dismiss()
+
+        // Activate Strict Mode with preventTampering = false -> must NOT trigger
+        app.repository.activateStrictMode(
+            durationMillis = 60 * 60_000L,
+            lockProfiles = true,
+            lockQuickBlock = true,
+            enforceMindfulPause = true,
+            preventTampering = false
+        )
+        val blockedWhenDisabled = service.evaluateStrictTamperAndEnforce(
+            candidatePkg = "com.android.settings",
+            visibleTexts = listOf("애플리케이션 정보", "포커스블록", "강제 중지")
+        )
+        assertFalse("Tamper guard must respect preventTampering = false", blockedWhenDisabled)
+    }
+
+    @Test(timeout = 15_000)
+    fun settingsBackup_previewValidationAndFullRestoreRoundTripWithReschedule() = runBlocking {
+        // Invalid files must fail preview validation cleanly
+        var rejectedInvalid = false
+        try {
+            com.example.service.FocusSettingsBackupManager.parseBackupPreview("{not valid json")
+        } catch (_: IllegalArgumentException) {
+            rejectedInvalid = true
+        }
+        assertTrue("Corrupt JSON must be rejected", rejectedInvalid)
+
+        var rejectedForeign = false
+        try {
+            com.example.service.FocusSettingsBackupManager.parseBackupPreview("""{"hello":"world"}""")
+        } catch (_: IllegalArgumentException) {
+            rejectedForeign = true
+        }
+        assertTrue("Non-FocusBlock JSON must be rejected", rejectedForeign)
+
+        // Populate rich settings across folders, schedules, alarms, link routines, websites, theme
+        app.repository.upsertHomeFolder(
+            com.example.data.local.HomeFolderEntity(
+                name = "집중 도구",
+                packageNamesCsv = "com.notion.id,com.slack",
+                colorHex = "#0D9488",
+                sortOrder = 0
+            )
+        )
+        app.repository.upsertProfile(
+            com.example.data.local.BlockProfileEntity(
+                name = "평일 공부 집중",
+                triggerType = com.example.data.local.BlockTriggerType.SCHEDULE.name,
+                listMode = AppListMode.BLOCKLIST.name,
+                isEnabled = true,
+                packageNamesCsv = "com.google.android.youtube",
+                daysOfWeekCsv = "1,2,3,4,5",
+                startHour = 9,
+                startMinute = 0,
+                endHour = 18,
+                endMinute = 0
+            )
+        )
+        app.repository.upsertEarphoneAlarm(
+            com.example.data.local.EarphoneAlarmEntity(
+                label = "도서관 기상",
+                hour = 7,
+                minute = 30,
+                daysOfWeekCsv = "1,2,3,4,5",
+                isEnabled = true
+            )
+        )
+        app.repository.upsertAppLaunchRoutine(
+            com.example.data.local.AppLaunchRoutineEntity(
+                label = "수업 출석 링크",
+                targetPackageName = "",
+                targetAppName = "portal.univ.ac.kr",
+                targetUrl = "https://portal.univ.ac.kr/check",
+                hour = 8,
+                minute = 55,
+                daysOfWeekCsv = "1,3,5",
+                isEnabled = true
+            )
+        )
+
+        val (exportedJson, exportedSummary) = com.example.service.FocusSettingsBackupManager.exportToJson(app.repository)
+        val preview = com.example.service.FocusSettingsBackupManager.parseBackupPreview(exportedJson)
+        assertEquals(1, preview.homeFoldersCount)
+        assertEquals(1, preview.profilesCount)
+        assertEquals(1, preview.alarmsCount)
+        assertEquals(1, preview.appLaunchRoutinesCount)
+        assertEquals(exportedSummary.homeFoldersCount, preview.homeFoldersCount)
+
+        // Wipe DB to simulate moving to a new phone, then restore & reschedule
+        AppDatabase.resetForTesting()
+        app.getDatabasePath("focus_block.db").delete()
+        val newPhoneRepo = com.example.data.repository.FocusRepository(AppDatabase.getInstance(app).focusDao())
+
+        val restoredSummary = com.example.service.FocusSettingsBackupManager.restoreFromJsonAndReschedule(
+            context = app,
+            repository = newPhoneRepo,
+            jsonText = exportedJson
+        )
+        assertEquals(1, restoredSummary.homeFoldersCount)
+        assertEquals(1, restoredSummary.profilesCount)
+        assertEquals(1, restoredSummary.alarmsCount)
+        assertEquals(1, restoredSummary.appLaunchRoutinesCount)
+
+        assertEquals("집중 도구", newPhoneRepo.getAllHomeFolders().single().name)
+        assertEquals("평일 공부 집중", newPhoneRepo.getAllProfiles().single().name)
+        assertEquals("도서관 기상", newPhoneRepo.getAllEarphoneAlarms().single().label)
+        assertEquals("https://portal.univ.ac.kr/check", newPhoneRepo.getAllAppLaunchRoutines().single().targetUrl)
+
+        val suggestedName = com.example.service.FocusSettingsBackupManager.buildSuggestedBackupFileName()
+        assertTrue(suggestedName.startsWith("FocusBlock_Backup_") && suggestedName.endsWith(".json"))
+    }
 }
-
-

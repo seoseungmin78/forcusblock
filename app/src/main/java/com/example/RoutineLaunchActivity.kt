@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -33,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoMode
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
@@ -53,6 +55,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.AppPreferencesEntity
@@ -77,45 +80,26 @@ import com.example.ui.theme.resolveDarkTheme
  */
 class RoutineLaunchActivity : ComponentActivity() {
 
-    private var targetPackageName: String = ""
-    private var targetAppName: String = ""
+    private var targetPackageName by mutableStateOf("")
+    private var targetAppName by mutableStateOf("")
+    private var targetUrl by mutableStateOf("")
+    private var routineLabel by mutableStateOf("")
+    private var scheduledHour by mutableStateOf(8)
+    private var scheduledMinute by mutableStateOf(0)
     private var routineId: Long = -1L
     private var hasLaunchedTarget = false
     private var statusMessage by mutableStateOf("자동 실행을 준비하고 있습니다…")
     private var userPresentReceiver: BroadcastReceiver? = null
 
+    private val hasValidTarget: Boolean
+        get() = targetUrl.isNotBlank() || targetPackageName.isNotBlank()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val wakeWhenLocked = intent?.getBooleanExtra(EXTRA_WAKE_WHEN_LOCKED, true) ?: true
-        if (wakeWhenLocked) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                setShowWhenLocked(true)
-                setTurnScreenOn(true)
-            } else {
-                @Suppress("DEPRECATION")
-                window.addFlags(
-                    WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                        WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-                )
-            }
-            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
+        applyWakeFlags(intent)
         enableEdgeToEdge()
-
-        routineId = intent?.getLongExtra(EXTRA_ROUTINE_ID, -1L) ?: -1L
-        val routineLabel = intent?.getStringExtra(EXTRA_ROUTINE_LABEL).orEmpty()
-        targetPackageName = intent?.getStringExtra(EXTRA_TARGET_PACKAGE).orEmpty()
-        targetAppName = intent?.getStringExtra(EXTRA_TARGET_APP_NAME).orEmpty().ifBlank {
-            targetPackageName
-        }
-        val hour = intent?.getIntExtra(EXTRA_HOUR, 8) ?: 8
-        val minute = intent?.getIntExtra(EXTRA_MINUTE, 0) ?: 0
-        val isPreview = intent?.getBooleanExtra(EXTRA_PREVIEW_MODE, false) ?: false
-
-        if (routineId > 0L) {
-            AppRoutineScheduler.cancelRoutineNotification(this, routineId)
-        }
+        val isPreview = applyLaunchIntent(intent)
 
         val app = applicationContext as FocusBlockApp
 
@@ -133,7 +117,11 @@ class RoutineLaunchActivity : ComponentActivity() {
                         routineLabel = routineLabel.ifBlank { targetAppName },
                         targetPackageName = targetPackageName,
                         targetAppName = targetAppName,
-                        scheduledTimeText = EarphoneAlarmDecisionEngine.formatFullKoreanTime(hour, minute),
+                        targetUrl = targetUrl,
+                        scheduledTimeText = EarphoneAlarmDecisionEngine.formatFullKoreanTime(
+                            scheduledHour,
+                            scheduledMinute
+                        ),
                         statusMessage = statusMessage,
                         appsProvider = app.appsProvider,
                         onLaunchNow = { attemptUnlockAndLaunch() },
@@ -143,10 +131,62 @@ class RoutineLaunchActivity : ComponentActivity() {
             }
         }
 
-        if (!isPreview && targetPackageName.isNotBlank()) {
+        if (!isPreview && hasValidTarget) {
             registerUnlockListener()
             attemptUnlockAndLaunch()
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        applyWakeFlags(intent)
+        val isPreview = applyLaunchIntent(intent)
+        if (!isPreview && hasValidTarget) {
+            registerUnlockListener()
+            attemptUnlockAndLaunch()
+        }
+    }
+
+    private fun applyWakeFlags(sourceIntent: Intent?) {
+        val wakeWhenLocked = sourceIntent?.getBooleanExtra(EXTRA_WAKE_WHEN_LOCKED, true) ?: true
+        if (wakeWhenLocked) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                setShowWhenLocked(true)
+                setTurnScreenOn(true)
+            } else {
+                @Suppress("DEPRECATION")
+                window.addFlags(
+                    WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                        WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                )
+            }
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    private fun applyLaunchIntent(sourceIntent: Intent?): Boolean {
+        hasLaunchedTarget = false
+        statusMessage = "자동 실행을 준비하고 있습니다…"
+        routineId = sourceIntent?.getLongExtra(EXTRA_ROUTINE_ID, -1L) ?: -1L
+        routineLabel = sourceIntent?.getStringExtra(EXTRA_ROUTINE_LABEL).orEmpty()
+        targetPackageName = sourceIntent?.getStringExtra(EXTRA_TARGET_PACKAGE).orEmpty().trim()
+        targetUrl = sourceIntent?.getStringExtra(EXTRA_TARGET_URL).orEmpty().trim()
+        targetAppName = sourceIntent?.getStringExtra(EXTRA_TARGET_APP_NAME).orEmpty().ifBlank {
+            if (targetUrl.isNotBlank()) {
+                AppRoutineScheduler.extractDisplayHost(targetUrl)
+            } else {
+                targetPackageName
+            }
+        }
+        scheduledHour = sourceIntent?.getIntExtra(EXTRA_HOUR, 8) ?: 8
+        scheduledMinute = sourceIntent?.getIntExtra(EXTRA_MINUTE, 0) ?: 0
+        val isPreview = sourceIntent?.getBooleanExtra(EXTRA_PREVIEW_MODE, false) ?: false
+
+        if (routineId > 0L) {
+            AppRoutineScheduler.cancelRoutineNotification(this, routineId)
+        }
+        return isPreview
     }
 
     private fun registerUnlockListener() {
@@ -168,7 +208,7 @@ class RoutineLaunchActivity : ComponentActivity() {
     }
 
     private fun attemptUnlockAndLaunch() {
-        if (hasLaunchedTarget || targetPackageName.isBlank()) return
+        if (hasLaunchedTarget || !hasValidTarget) return
         val km = getSystemService(KeyguardManager::class.java)
         val isLocked = km?.isKeyguardLocked == true
 
@@ -177,7 +217,8 @@ class RoutineLaunchActivity : ComponentActivity() {
             return
         }
 
-        statusMessage = "잠금을 해제하면 '${targetAppName}' 앱이 바로 실행됩니다."
+        val targetDesc = if (targetUrl.isNotBlank()) "'$targetAppName' 링크" else "'$targetAppName' 앱"
+        statusMessage = "잠금을 해제하면 ${targetDesc}이(가) 바로 실행됩니다."
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && km != null) {
             runCatching {
                 km.requestDismissKeyguard(
@@ -189,7 +230,7 @@ class RoutineLaunchActivity : ComponentActivity() {
 
                         override fun onDismissCancelled() {
                             runOnUiThread {
-                                statusMessage = "잠금 해제가 취소되었습니다. 아래 버튼을 눌러 '${targetAppName}'을(를) 실행하세요."
+                                statusMessage = "잠금 해제가 취소되었습니다. 아래 버튼을 눌러 '$targetAppName'을(를) 실행하세요."
                             }
                         }
 
@@ -205,14 +246,31 @@ class RoutineLaunchActivity : ComponentActivity() {
     }
 
     private fun launchTargetAppAndFinish() {
-        if (hasLaunchedTarget || targetPackageName.isBlank()) return
-        val launchIntent = packageManager.getLaunchIntentForPackage(targetPackageName)?.apply {
-            addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                    Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
-            )
+        if (hasLaunchedTarget || !hasValidTarget) return
+
+        val launchIntent: Intent? = if (targetUrl.isNotBlank()) {
+            val safeUrl = AppRoutineScheduler.normalizeRoutineUrl(targetUrl)
+            if (safeUrl == null) {
+                statusMessage = "유효하지 않은 링크 주소입니다."
+                return
+            }
+            Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)).apply {
+                addCategory(Intent.CATEGORY_BROWSABLE)
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP
+                )
+            }
+        } else {
+            packageManager.getLaunchIntentForPackage(targetPackageName)?.apply {
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+                )
+            }
         }
+
         if (launchIntent == null) {
             statusMessage = "'${targetAppName}' 앱을 기기에서 찾을 수 없습니다."
             return
@@ -224,7 +282,11 @@ class RoutineLaunchActivity : ComponentActivity() {
             hasLaunchedTarget = true
             finish()
         } else {
-            statusMessage = "앱 실행에 실패했습니다. 아래 버튼을 다시 눌러 주세요."
+            statusMessage = if (targetUrl.isNotBlank()) {
+                "링크를 열 수 있는 브라우저를 찾지 못했습니다. 아래 버튼을 다시 눌러 주세요."
+            } else {
+                "앱 실행에 실패했습니다. 아래 버튼을 다시 눌러 주세요."
+            }
         }
     }
 
@@ -241,6 +303,7 @@ class RoutineLaunchActivity : ComponentActivity() {
         const val EXTRA_ROUTINE_LABEL = "extra_routine_label"
         const val EXTRA_TARGET_PACKAGE = "extra_target_package"
         const val EXTRA_TARGET_APP_NAME = "extra_target_app_name"
+        const val EXTRA_TARGET_URL = "extra_target_url"
         const val EXTRA_HOUR = "extra_hour"
         const val EXTRA_MINUTE = "extra_minute"
         const val EXTRA_WAKE_WHEN_LOCKED = "extra_wake_when_locked"
@@ -253,6 +316,7 @@ private fun RoutineLaunchOverlayScreen(
     routineLabel: String,
     targetPackageName: String,
     targetAppName: String,
+    targetUrl: String,
     scheduledTimeText: String,
     statusMessage: String,
     appsProvider: InstalledAppsProvider,
@@ -260,6 +324,7 @@ private fun RoutineLaunchOverlayScreen(
     onDismiss: () -> Unit
 ) {
     val chrome = LocalFocusChromePalette.current
+    val isLinkRoutine = targetUrl.isNotBlank()
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -303,7 +368,11 @@ private fun RoutineLaunchOverlayScreen(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "자동 앱 실행 루틴 · $scheduledTimeText",
+                        text = if (isLinkRoutine) {
+                            tr("링크 자동 실행 · $scheduledTimeText", "Link Routine · $scheduledTimeText")
+                        } else {
+                            tr("앱 자동 실행 · $scheduledTimeText", "App Routine · $scheduledTimeText")
+                        },
                         style = MaterialTheme.typography.labelLarge.copy(
                             fontFamily = JetBrainsMonoFamily,
                             fontWeight = FontWeight.SemiBold
@@ -321,12 +390,21 @@ private fun RoutineLaunchOverlayScreen(
                     .border(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                AppIconView(
-                    packageName = targetPackageName,
-                    appName = targetAppName,
-                    appsProvider = appsProvider,
-                    size = 62.dp
-                )
+                if (isLinkRoutine) {
+                    Icon(
+                        imageVector = Icons.Rounded.Link,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(46.dp)
+                    )
+                } else {
+                    AppIconView(
+                        packageName = targetPackageName,
+                        appName = targetAppName,
+                        appsProvider = appsProvider,
+                        size = 62.dp
+                    )
+                }
             }
 
             Column(
@@ -341,10 +419,13 @@ private fun RoutineLaunchOverlayScreen(
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = targetAppName,
+                    text = if (isLinkRoutine) targetUrl else targetAppName,
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
                 )
             }
 

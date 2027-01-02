@@ -106,7 +106,8 @@ data class StrictModeEntity(
     val totalDurationMillis: Long = 0L,
     val lockProfiles: Boolean = true,
     val lockQuickBlock: Boolean = true,
-    val enforceMindfulPause: Boolean = true
+    val enforceMindfulPause: Boolean = true,
+    val preventTampering: Boolean = true
 ) {
     fun isCurrentlyLocked(nowMillis: Long = System.currentTimeMillis()): Boolean =
         isActive && endTimeMillis > nowMillis
@@ -491,6 +492,7 @@ data class AppLaunchRoutineEntity(
     val label: String = "",
     val targetPackageName: String = "",
     val targetAppName: String = "",
+    val targetUrl: String = "",
     val hour: Int = 8,
     val minute: Int = 30,
     val daysOfWeekCsv: String = "",
@@ -508,6 +510,25 @@ data class AppLaunchRoutineEntity(
 
     val isRepeating: Boolean
         get() = daysOfWeek.isNotEmpty()
+
+    val isLinkRoutine: Boolean
+        get() = targetUrl.isNotBlank()
+
+    val hasValidTarget: Boolean
+        get() = targetUrl.isNotBlank() || targetPackageName.isNotBlank()
+
+    val displayTargetTitle: String
+        get() = when {
+            isLinkRoutine -> targetAppName.ifBlank {
+                targetUrl
+                    .removePrefix("https://")
+                    .removePrefix("http://")
+                    .removePrefix("www.")
+                    .substringBefore("/")
+                    .ifBlank { targetUrl }
+            }
+            else -> targetAppName.ifBlank { targetPackageName }
+        }
 }
 
 

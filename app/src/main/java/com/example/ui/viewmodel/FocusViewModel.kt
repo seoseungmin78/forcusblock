@@ -42,14 +42,17 @@ import com.example.service.EarphoneAlarmDecisionEngine
 import com.example.service.EarphoneAlarmRingingService
 import com.example.service.EarphoneAlarmScheduler
 import com.example.service.FocusBlockAccessibilityService
+import com.example.service.FocusDeviceAdminReceiver
 import com.example.service.FocusDnsVpnService
 import com.example.service.FocusGuardForegroundService
 import com.example.service.FocusQuickTileService
 import com.example.service.FocusRuleEvaluator
+import com.example.service.FocusSettingsBackupManager
 import com.example.service.HomeWallpaperStorage
 import com.example.service.PomodoroCycleEngine
 import com.example.service.PomodoroTransitionKind
 import com.example.service.RankedWebsiteItem
+import com.example.service.SettingsBackupSummary
 import com.example.service.SmartAppCategorizer
 import com.example.service.WebsitePresetBundle
 import com.example.BuildConfig
@@ -95,6 +98,11 @@ data class StopwatchUiState(
     val laps: List<StopwatchLap> = emptyList()
 )
 
+data class PendingBackupImport(
+    val jsonText: String,
+    val summary: SettingsBackupSummary
+)
+
 data class FocusUiState(
     val nowMillis: Long = System.currentTimeMillis(),
     val permissionStatus: SystemPermissionStatus = SystemPermissionStatus(),
@@ -125,6 +133,7 @@ data class FocusUiState(
     val lastOverlayError: String? = null,
     val lastBlockedDomain: String? = null,
     val isHomeLauncherAliasEnabled: Boolean = false,
+    val isDeviceAdminActive: Boolean = false,
     val showPermissionDialog: Boolean = false,
     val snackbarMessage: String? = null
 ) {
@@ -198,6 +207,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     private val todayUsageList = MutableStateFlow<List<AppUsageEntry>>(emptyList())
     private val isLoadingUsage = MutableStateFlow(false)
     private val homeLauncherAliasEnabled = MutableStateFlow(readHomeLauncherAliasEnabled())
+    private val deviceAdminActive = MutableStateFlow(FocusDeviceAdminReceiver.isDeviceAdminActive(app))
     private val canScheduleExactAlarms = MutableStateFlow(EarphoneAlarmScheduler.canScheduleExactAlarms(app))
     private val showPermissionDialog = MutableStateFlow(!usageStatsProvider.checkPermissionStatus().canBlockReliably)
     private val snackbarMessage = MutableStateFlow<String?>(null)
@@ -205,6 +215,10 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     val isImportingWallpaper: StateFlow<Boolean> = _isImportingWallpaper.asStateFlow()
     private val _wallpaperErrorMessage = MutableStateFlow<String?>(null)
     val wallpaperErrorMessage: StateFlow<String?> = _wallpaperErrorMessage.asStateFlow()
+    private val _pendingBackupImport = MutableStateFlow<PendingBackupImport?>(null)
+    val pendingBackupImport: StateFlow<PendingBackupImport?> = _pendingBackupImport.asStateFlow()
+    private val _isBackupBusy = MutableStateFlow(false)
+    val isBackupBusy: StateFlow<Boolean> = _isBackupBusy.asStateFlow()
 
     private val coreDataFlow = combine(
         repository.quickBlockState,
@@ -327,15 +341,17 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<FocusUiState> = combine(
         mergedBaseFlow,
         extrasFlow,
-        repository.appLaunchRoutines
-    ) { base, extras, routines ->
+        repository.appLaunchRoutines,
+        deviceAdminActive
+    ) { base, extras, routines, isAdminActive ->
         base.copy(
             homeFolders = extras.homeFolders,
             pomodoro = extras.pomodoro,
             contextTriggers = extras.contextTriggers,
             emergencyPass = extras.emergencyPass,
             earphoneTimer = extras.earphoneTimer,
-            appLaunchRoutines = routines
+            appLaunchRoutines = routines,
+            isDeviceAdminActive = isAdminActive
         )
     }.stateIn(
         scope = viewModelScope,
@@ -603,6 +619,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         val status = usageStatsProvider.checkPermissionStatus()
         permissionStatus.value = status
         canScheduleExactAlarms.value = EarphoneAlarmScheduler.canScheduleExactAlarms(app)
+        deviceAdminActive.value = FocusDeviceAdminReceiver.isDeviceAdminActive(app)
         syncGuardServiceState()
         if (status.usageAccessGranted) {
             viewModelScope.launch {
@@ -1044,8 +1061,8 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
     // ---- Scheduled App Auto-Launch Routines (Works Over Lockscreen) ----
 
     fun saveAppLaunchRoutine(routine: AppLaunchRoutineEntity) {
-        if (routine.targetPackageName.isBlank()) {
-            snackbarMessage.value = "실행할 앱을 먼저 선택해 주세요."
+        if (!routine.hasValidTarget) {
+            snackbarMessage.value = "실행할 앱 또는 링크를 먼저 입력해 주세요."
             return
         }
         viewModelScope.launch {
@@ -1053,14 +1070,15 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
             val persisted = routine.copy(id = savedId)
             val triggerAt = AppRoutineScheduler.scheduleRoutine(app, persisted)
             val timeStr = EarphoneAlarmDecisionEngine.formatFullKoreanTime(persisted.hour, persisted.minute)
+            val targetName = persisted.displayTargetTitle
             snackbarMessage.value = if (triggerAt != null) {
                 val countdown = EarphoneAlarmDecisionEngine.formatCountdownUntil(
                     triggerAt,
                     System.currentTimeMillis()
                 )
-                "'${persisted.targetAppName}' 자동 실행 루틴 저장됨 ($timeStr · $countdown)"
+                "'$targetName' 자동 실행 루틴 저장됨 ($timeStr · $countdown)"
             } else {
-                "'${persisted.targetAppName}' 자동 실행 루틴을 저장했습니다."
+                "'$targetName' 자동 실행 루틴을 저장했습니다."
             }
         }
     }
@@ -1069,6 +1087,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.setAppLaunchRoutineEnabled(routine.id, enabled)
             val updated = routine.copy(isEnabled = enabled)
+            val targetName = routine.displayTargetTitle
             if (enabled) {
                 val triggerAt = AppRoutineScheduler.scheduleRoutine(app, updated)
                 if (triggerAt != null) {
@@ -1076,11 +1095,11 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
                         triggerAt,
                         System.currentTimeMillis()
                     )
-                    snackbarMessage.value = "'${routine.targetAppName}' 루틴 켜짐 · $countdown"
+                    snackbarMessage.value = "'$targetName' 루틴 켜짐 · $countdown"
                 }
             } else {
                 AppRoutineScheduler.cancelRoutine(app, routine.id)
-                snackbarMessage.value = "'${routine.targetAppName}' 루틴을 껐습니다."
+                snackbarMessage.value = "'$targetName' 루틴을 껐습니다."
             }
         }
     }
@@ -1089,7 +1108,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             AppRoutineScheduler.cancelRoutine(app, routine.id)
             repository.deleteAppLaunchRoutine(routine.id)
-            snackbarMessage.value = "'${routine.label.ifBlank { routine.targetAppName }}' 루틴을 삭제했습니다."
+            snackbarMessage.value = "'${routine.label.ifBlank { routine.displayTargetTitle }}' 루틴을 삭제했습니다."
         }
     }
 
@@ -1101,7 +1120,8 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         durationMillis: Long,
         lockProfiles: Boolean,
         lockQuickBlock: Boolean,
-        enforceMindfulPause: Boolean
+        enforceMindfulPause: Boolean,
+        preventTampering: Boolean = true
     ) {
         if (durationMillis <= 0L) return
         viewModelScope.launch {
@@ -1109,11 +1129,107 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
                 durationMillis = durationMillis,
                 lockProfiles = lockProfiles,
                 lockQuickBlock = lockQuickBlock,
-                enforceMindfulPause = enforceMindfulPause
+                enforceMindfulPause = enforceMindfulPause,
+                preventTampering = preventTampering
             )
             wakeClockTicker()
             snackbarMessage.value = "엄격 모드가 잠겼습니다. 타이머 종료 전까지 해제할 수 없습니다."
         }
+    }
+
+    fun onDeviceAdminActivationResult() {
+        val active = FocusDeviceAdminReceiver.isDeviceAdminActive(app)
+        deviceAdminActive.value = active
+        if (active) {
+            snackbarMessage.value = "삭제 방지 보호(기기 관리자)가 활성화되었습니다."
+        }
+    }
+
+    fun deactivateDeviceAdmin() {
+        if (uiState.value.isStrictModeLocked) {
+            snackbarMessage.value = "엄격 모드가 잠겨 있는 동안에는 삭제 방지 보호를 해제할 수 없습니다."
+            return
+        }
+        val deactivated = FocusDeviceAdminReceiver.deactivateDeviceAdmin(app)
+        deviceAdminActive.value = FocusDeviceAdminReceiver.isDeviceAdminActive(app)
+        snackbarMessage.value = if (deactivated) {
+            "삭제 방지 보호(기기 관리자)를 해제했습니다."
+        } else {
+            "삭제 방지 보호가 이미 꺼져 있습니다."
+        }
+    }
+
+    // ---- Settings Backup File Export / Import (SAF, zero storage permissions) ----
+
+    fun exportSettingsToUri(uri: Uri) {
+        if (_isBackupBusy.value) return
+        viewModelScope.launch {
+            _isBackupBusy.value = true
+            runCatching {
+                FocusSettingsBackupManager.exportToUri(app, repository, uri)
+            }.onSuccess { summary ->
+                snackbarMessage.value =
+                    "설정 백업을 저장했습니다 (폴더 ${summary.homeFoldersCount} · 일정 ${summary.profilesCount} · 알람 ${summary.alarmsCount} · 루틴 ${summary.appLaunchRoutinesCount})."
+            }.onFailure { err ->
+                snackbarMessage.value = err.message ?: "설정 백업 저장에 실패했습니다."
+            }
+            _isBackupBusy.value = false
+        }
+    }
+
+    fun prepareImportFromUri(uri: Uri) {
+        if (_isBackupBusy.value) return
+        if (uiState.value.isStrictModeLocked) {
+            snackbarMessage.value = "엄격 모드가 잠겨 있는 동안에는 설정 파일을 불러올 수 없습니다."
+            return
+        }
+        viewModelScope.launch {
+            _isBackupBusy.value = true
+            runCatching {
+                val jsonText = FocusSettingsBackupManager.readBackupTextFromUri(app, uri)
+                val summary = FocusSettingsBackupManager.parseBackupPreview(jsonText)
+                PendingBackupImport(jsonText = jsonText, summary = summary)
+            }.onSuccess { pending ->
+                _pendingBackupImport.value = pending
+            }.onFailure { err ->
+                snackbarMessage.value = err.message ?: "백업 파일을 읽지 못했습니다."
+            }
+            _isBackupBusy.value = false
+        }
+    }
+
+    fun confirmPendingBackupImport() {
+        val pending = _pendingBackupImport.value ?: return
+        if (uiState.value.isStrictModeLocked) {
+            _pendingBackupImport.value = null
+            snackbarMessage.value = "엄격 모드가 잠겨 있는 동안에는 설정을 복원할 수 없습니다."
+            return
+        }
+        if (_isBackupBusy.value) return
+        viewModelScope.launch {
+            _isBackupBusy.value = true
+            _pendingBackupImport.value = null
+            runCatching {
+                FocusSettingsBackupManager.restoreFromJsonAndReschedule(
+                    context = app,
+                    repository = repository,
+                    jsonText = pending.jsonText
+                )
+            }.onSuccess { summary ->
+                syncGuardServiceState()
+                FocusStatusWidgetProvider.requestUpdate(app)
+                FocusQuickTileService.requestTileRefresh(app)
+                snackbarMessage.value =
+                    "설정을 복원했습니다 (폴더 ${summary.homeFoldersCount} · 일정 ${summary.profilesCount} · 알람 ${summary.alarmsCount} · 루틴 ${summary.appLaunchRoutinesCount})."
+            }.onFailure { err ->
+                snackbarMessage.value = err.message ?: "설정 복원에 실패했습니다."
+            }
+            _isBackupBusy.value = false
+        }
+    }
+
+    fun dismissPendingBackupImport() {
+        _pendingBackupImport.value = null
     }
 
     // ---- Theme & Independent Focus Home Wallpaper Actions ----

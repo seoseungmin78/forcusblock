@@ -45,6 +45,7 @@ import com.example.R
 import com.example.data.repository.InstalledAppsProvider
 import com.example.ui.components.AppIconView
 import com.example.ui.components.AppUpdateCard
+import com.example.ui.components.SettingsBackupCard
 import com.example.ui.components.WeeklyBlocksBarChart
 import com.example.ui.i18n.formatDurationLocalized
 import com.example.ui.i18n.isEnglishUi
@@ -70,6 +71,9 @@ fun InsightsScreen(
     onInstallPendingApk: () -> Unit = {},
     onRequestNotificationPermission: () -> Unit = {},
     onOpenUnknownSourcesSettings: () -> Unit = {},
+    isBackupBusy: Boolean = false,
+    onExportBackup: () -> Unit = {},
+    onImportBackup: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isEn = isEnglishUi()
@@ -375,6 +379,15 @@ fun InsightsScreen(
                         }
                     }
                 }
+            }
+
+            item {
+                SettingsBackupCard(
+                    uiState = uiState,
+                    isBusy = isBackupBusy,
+                    onExportBackup = onExportBackup,
+                    onImportBackup = onImportBackup
+                )
             }
 
             item {

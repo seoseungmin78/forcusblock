@@ -71,6 +71,8 @@
     <string name="strict_opt_lock_profiles">Prevent disabling or deleting active rules</string>
     <string name="strict_opt_lock_quick">Prevent stopping Quick Block early</string>
     <string name="strict_opt_mindful_pause">Require 10s pause on block screen</string>
+    <string name="strict_opt_prevent_tampering">Block uninstall, force-stop &amp; accessibility bypass</string>
+    <string name="device_admin_description">Prevents uninstalling FocusBlock while Strict Mode is active.</string>
 
     <!-- Insights -->
     <string name="insights_title">Focus Report</string>

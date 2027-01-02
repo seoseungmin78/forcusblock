@@ -290,6 +290,55 @@ class BlockEnforcementEngine(private val app: FocusBlockApp) {
         return true
     }
 
+    /**
+     * Enforces Strict Mode anti-tamper protection when a user attempts to uninstall, force-stop,
+     * revoke Accessibility Service, or deactivate Device Admin while Strict Mode is locked.
+     */
+    suspend fun enforceStrictTamperAttempt(
+        pkg: String,
+        reason: StrictTamperDetector.TamperReason,
+        remainingStrictMillis: Long,
+        accessibilityService: AccessibilityService? = FocusBlockAccessibilityService.activeInstance
+    ): Boolean {
+        val now = System.currentTimeMillis()
+        val key = "strict_tamper:${reason.name}"
+        val prev = lastBlockedAt[key] ?: 0L
+        if (now - prev < 1_000L && overlayManager.isShowing) return false
+        lastBlockedAt[key] = now
+
+        _lastDetectedPackageFlow.value = pkg
+        _lastEngineSourceFlow.value = "엄격 모드 우회 방지"
+
+        val strictState = withContext(Dispatchers.IO) {
+            app.repository.recordBlockEvent(
+                packageName = pkg,
+                appName = "포커스블록 보호",
+                ruleName = reason.koTitle
+            )
+            app.repository.getStrictModeStateSnapshot()
+        }
+
+        val enforcePause = strictState.isCurrentlyLocked(now) && strictState.enforceMindfulPause
+        val decision = BlockDecision(
+            isBlocked = true,
+            ruleName = reason.koTitle,
+            detailText = reason.koDetail,
+            remainingMillis = remainingStrictMillis.coerceAtLeast(0L)
+        )
+
+        withContext(Dispatchers.Main.immediate) {
+            enforceOnMainThread(
+                pkg = pkg,
+                appLabel = "포커스블록",
+                decision = decision,
+                enforcePause = enforcePause,
+                accessibilityService = accessibilityService,
+                sourceLabel = "엄격 모드 우회 방지"
+            )
+        }
+        return true
+    }
+
     private fun enforceOnMainThread(
         pkg: String,
         appLabel: String,

@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.PowerManager
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import com.example.FocusBlockApp
 import kotlinx.coroutines.CoroutineScope
@@ -75,6 +76,14 @@ class FocusBlockAccessibilityService : AccessibilityService() {
         }
         if (app.enforcementEngine.isAlwaysSystemExempt(candidatePkg)) return
 
+        // Extract Settings / Installer visible text on main thread if potentially tampering
+        val isTamperCandidate = StrictTamperDetector.isProtectedSettingsOrInstallerPackage(candidatePkg)
+        val settingsTexts = if (isTamperCandidate) {
+            collectVisibleWindowTexts()
+        } else {
+            emptyList()
+        }
+
         // Extract browser URL bar text on the main accessibility thread before launching IO work
         val detectedBrowserUrl = if (WebsiteRuleEvaluator.isKnownBrowserPackage(candidatePkg)) {
             extractBrowserUrlBarText(candidatePkg)
@@ -83,6 +92,17 @@ class FocusBlockAccessibilityService : AccessibilityService() {
         }
 
         serviceScope.launch {
+            if (isTamperCandidate && settingsTexts.isNotEmpty()) {
+                val tamperBlocked = evaluateStrictTamperAndEnforce(app, candidatePkg, settingsTexts)
+                if (tamperBlocked) {
+                    delay(260L)
+                    withContext(Dispatchers.Main.immediate) {
+                        performGlobalAction(GLOBAL_ACTION_HOME)
+                    }
+                    return@launch
+                }
+            }
+
             val blocked = evaluateAndEnforce(candidatePkg)
             if (blocked) {
                 delay(320L)
@@ -99,6 +119,51 @@ class FocusBlockAccessibilityService : AccessibilityService() {
                 evaluateBrowserUrlAndEnforce(app, detectedBrowserUrl)
             }
         }
+    }
+
+    internal suspend fun evaluateStrictTamperAndEnforce(
+        app: FocusBlockApp = application as FocusBlockApp,
+        candidatePkg: String,
+        visibleTexts: Collection<String>
+    ): Boolean {
+        val now = System.currentTimeMillis()
+        val strictState = app.repository.getStrictModeStateSnapshot()
+        if (!strictState.isCurrentlyLocked(now) || !strictState.preventTampering) return false
+
+        val reason = StrictTamperDetector.detectTamperReason(
+            packageName = candidatePkg,
+            visibleTexts = visibleTexts,
+            selfPackageName = app.packageName
+        ) ?: return false
+
+        return app.enforcementEngine.enforceStrictTamperAttempt(
+            pkg = candidatePkg,
+            reason = reason,
+            remainingStrictMillis = (strictState.endTimeMillis - now).coerceAtLeast(0L),
+            accessibilityService = this
+        )
+    }
+
+    private fun collectVisibleWindowTexts(maxNodes: Int = 120): List<String> {
+        val root = runCatching { rootInActiveWindow }.getOrNull() ?: return emptyList()
+        val texts = ArrayList<String>(32)
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < maxNodes) {
+            val node = queue.removeFirst()
+            visited++
+            val t = node.text?.toString()?.trim()
+            if (!t.isNullOrEmpty()) texts.add(t)
+            val desc = node.contentDescription?.toString()?.trim()
+            if (!desc.isNullOrEmpty() && desc != t) texts.add(desc)
+            val childCount = node.childCount
+            for (i in 0 until childCount) {
+                val child = runCatching { node.getChild(i) }.getOrNull()
+                if (child != null) queue.add(child)
+            }
+        }
+        return texts
     }
 
     internal suspend fun evaluateBrowserUrlAndEnforce(
@@ -152,6 +217,13 @@ class FocusBlockAccessibilityService : AccessibilityService() {
                 }
                 val activePkg = windowPkg ?: app.usageStatsProvider.getCurrentForegroundPackage()
                     ?: continue
+
+                if (StrictTamperDetector.isProtectedSettingsOrInstallerPackage(activePkg)) {
+                    val texts = withContext(Dispatchers.Main.immediate) { collectVisibleWindowTexts() }
+                    if (texts.isNotEmpty() && evaluateStrictTamperAndEnforce(app, activePkg, texts)) {
+                        continue
+                    }
+                }
 
                 evaluateAndEnforce(activePkg)
             }

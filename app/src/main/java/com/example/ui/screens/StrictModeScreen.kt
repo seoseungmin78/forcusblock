@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -28,11 +29,13 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -79,9 +82,11 @@ private data class StrictDurationOption(
 fun StrictModeScreen(
     uiState: FocusUiState,
     appsProvider: InstalledAppsProvider,
-    onActivateStrictMode: (Long, Boolean, Boolean, Boolean) -> Unit,
+    onActivateStrictMode: (Long, Boolean, Boolean, Boolean, Boolean) -> Unit,
     onActivateEmergencyPass: (String, String, Int) -> Unit = { _, _, _ -> },
     onUpdateEmergencyPassEligiblePackages: (Set<String>) -> Unit = {},
+    onRequestEnableDeviceAdmin: () -> Unit = {},
+    onDeactivateDeviceAdmin: () -> Unit = {},
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -100,6 +105,7 @@ fun StrictModeScreen(
     var lockProfiles by rememberSaveable { mutableStateOf(true) }
     var lockQuickBlock by rememberSaveable { mutableStateOf(true) }
     var enforceMindfulPause by rememberSaveable { mutableStateOf(true) }
+    var preventTampering by rememberSaveable { mutableStateOf(true) }
     var showConfirmDialog by remember { mutableStateOf(false) }
 
     val isLocked = uiState.isStrictModeLocked
@@ -310,6 +316,134 @@ fun StrictModeScreen(
                             enabled = !isLocked,
                             onCheckedChange = { enforceMindfulPause = it }
                         )
+                        StrictRuleSwitchRow(
+                            title = lStr(R.string.strict_opt_prevent_tampering),
+                            checked = if (isLocked) uiState.strictMode.preventTampering else preventTampering,
+                            enabled = !isLocked,
+                            onCheckedChange = { preventTampering = it },
+                            switchTestTag = "strict_opt_prevent_tampering_switch"
+                        )
+                        if ((if (isLocked) uiState.strictMode.preventTampering else preventTampering) &&
+                            !uiState.permissionStatus.accessibilityEnabled
+                        ) {
+                            Text(
+                                text = tr(
+                                    "설정 우회 감지를 위해 접근성 서비스가 켜져 있어야 합니다.",
+                                    "Accessibility Service must be enabled to guard against settings bypass."
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.tertiary
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Anti-Uninstall Device Administrator Card
+            item {
+                val isAdminActive = uiState.isDeviceAdminActive
+                Card(
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("strict_device_admin_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AdminPanelSettings,
+                                    contentDescription = null,
+                                    tint = if (isAdminActive) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                                Text(
+                                    text = tr("삭제 방지 보호 (기기 관리자)", "Uninstall Protection (Device Admin)"),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Surface(
+                                color = if (isAdminActive) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(
+                                    text = if (isAdminActive) tr("켜짐", "Active") else tr("꺼짐", "Off"),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isAdminActive) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = tr(
+                                "안드로이드 기기 관리자로 등록하면 앱 삭제 버튼이 비활성화되어 엄격 모드 잠금을 더 단단히 지킵니다.",
+                                "Enabling Device Admin prevents uninstalling FocusBlock while Strict Mode is active."
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        if (!isAdminActive) {
+                            FilledTonalButton(
+                                onClick = onRequestEnableDeviceAdmin,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("strict_enable_device_admin_button")
+                            ) {
+                                Text(
+                                    text = tr("삭제 방지 켜기", "Enable Uninstall Protection"),
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = onDeactivateDeviceAdmin,
+                                enabled = !isLocked,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("strict_disable_device_admin_button")
+                            ) {
+                                Text(
+                                    text = if (isLocked) {
+                                        tr("엄격 모드 종료 후 해제 가능", "Unlockable after Strict Mode ends")
+                                    } else {
+                                        tr("삭제 방지 해제", "Disable Uninstall Protection")
+                                    },
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -403,7 +537,7 @@ fun StrictModeScreen(
 
                             Button(
                                 onClick = { showConfirmDialog = true },
-                                enabled = lockProfiles || lockQuickBlock || enforceMindfulPause,
+                                enabled = lockProfiles || lockQuickBlock || enforceMindfulPause || preventTampering,
                                 shape = RoundedCornerShape(16.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = MaterialTheme.colorScheme.tertiary,
@@ -455,7 +589,8 @@ fun StrictModeScreen(
                             durationMs,
                             lockProfiles,
                             lockQuickBlock,
-                            enforceMindfulPause
+                            enforceMindfulPause,
+                            preventTampering
                         )
                         showConfirmDialog = false
                     },
@@ -482,7 +617,8 @@ private fun StrictRuleSwitchRow(
     title: String,
     checked: Boolean,
     enabled: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    switchTestTag: String? = null
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -499,7 +635,8 @@ private fun StrictRuleSwitchRow(
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            enabled = enabled
+            enabled = enabled,
+            modifier = if (switchTestTag != null) Modifier.testTag(switchTestTag) else Modifier
         )
     }
 }

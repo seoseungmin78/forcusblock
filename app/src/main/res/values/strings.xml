@@ -71,6 +71,8 @@
     <string name="strict_opt_lock_profiles">활성 차단 프로필 해제 및 삭제 금지</string>
     <string name="strict_opt_lock_quick">빠른 차단 타이머 중도 종료 금지</string>
     <string name="strict_opt_mindful_pause">차단 화면 10초 호흡 대기 강제</string>
+    <string name="strict_opt_prevent_tampering">앱 삭제 · 강제 종료 · 접근성 해제 차단</string>
+    <string name="device_admin_description">엄격 모드가 켜진 동안 포커스블록 앱이 삭제되지 않도록 보호합니다.</string>
 
     <!-- Insights -->
     <string name="insights_title">집중 리포트</string>

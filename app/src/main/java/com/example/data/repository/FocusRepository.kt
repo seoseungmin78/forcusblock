@@ -168,7 +168,8 @@ class FocusRepository(private val dao: FocusDao) {
         durationMillis: Long,
         lockProfiles: Boolean,
         lockQuickBlock: Boolean,
-        enforceMindfulPause: Boolean
+        enforceMindfulPause: Boolean,
+        preventTampering: Boolean = true
     ) {
         val now = System.currentTimeMillis()
         dao.saveStrictModeState(
@@ -179,7 +180,8 @@ class FocusRepository(private val dao: FocusDao) {
                 totalDurationMillis = durationMillis,
                 lockProfiles = lockProfiles,
                 lockQuickBlock = lockQuickBlock,
-                enforceMindfulPause = enforceMindfulPause
+                enforceMindfulPause = enforceMindfulPause,
+                preventTampering = preventTampering
             )
         )
     }

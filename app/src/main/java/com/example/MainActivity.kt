@@ -71,8 +71,11 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.service.FocusDeviceAdminReceiver
 import com.example.service.FocusQuickTileService
+import com.example.service.FocusSettingsBackupManager
 import com.example.ui.components.AppThemeSheet
+import com.example.ui.components.BackupRestoreConfirmDialog
 import com.example.ui.components.InstallPermissionRequiredDialog
 import com.example.ui.components.PermissionSetupDialog
 import com.example.ui.components.UpdateAvailableDialog
@@ -159,11 +162,35 @@ private fun FocusBlockAppShell(
 
     val isImportingWallpaper by viewModel.isImportingWallpaper.collectAsStateWithLifecycle()
     val wallpaperErrorMessage by viewModel.wallpaperErrorMessage.collectAsStateWithLifecycle()
+    val pendingBackupImport by viewModel.pendingBackupImport.collectAsStateWithLifecycle()
+    val isBackupBusy by viewModel.isBackupBusy.collectAsStateWithLifecycle()
 
     val vpnPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
         viewModel.onVpnConsentResult(result.resultCode == Activity.RESULT_OK)
+    }
+
+    val deviceAdminLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        viewModel.onDeviceAdminActivationResult()
+    }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportSettingsToUri(uri)
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.prepareImportFromUri(uri)
+        }
     }
 
     val homeWallpaperPickerLauncher = rememberLauncherForActivityResult(
@@ -435,6 +462,42 @@ private fun FocusBlockAppShell(
             },
             onDismiss = viewModel::dismissInstallPermissionDialog
         )
+    }
+
+    val pendingBackup = pendingBackupImport
+    if (pendingBackup != null) {
+        BackupRestoreConfirmDialog(
+            summary = pendingBackup.summary,
+            onConfirm = viewModel::confirmPendingBackupImport,
+            onDismiss = viewModel::dismissPendingBackupImport
+        )
+    }
+
+    val requestEnableDeviceAdmin = {
+        runCatching {
+            deviceAdminLauncher.launch(FocusDeviceAdminReceiver.createActivationIntent(context))
+        }.onFailure {
+            viewModel.showSnackbarMessage("기기 관리자 설정 화면을 열 수 없습니다.")
+        }
+        Unit
+    }
+
+    val exportBackupFile = {
+        runCatching {
+            exportBackupLauncher.launch(FocusSettingsBackupManager.buildSuggestedBackupFileName())
+        }.onFailure {
+            viewModel.showSnackbarMessage("백업 파일 저장 화면을 열 수 없습니다.")
+        }
+        Unit
+    }
+
+    val importBackupFile = {
+        runCatching {
+            importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+        }.onFailure {
+            viewModel.showSnackbarMessage("백업 파일 선택 화면을 열 수 없습니다.")
+        }
+        Unit
     }
 
     val launchUpdate = appUpdateState.availableUpdate
@@ -734,6 +797,8 @@ private fun FocusBlockAppShell(
                                 onActivateStrictMode = viewModel::activateStrictMode,
                                 onActivateEmergencyPass = viewModel::activateEmergencyPass,
                                 onUpdateEmergencyPassEligiblePackages = viewModel::updateEmergencyPassEligiblePackages,
+                                onRequestEnableDeviceAdmin = requestEnableDeviceAdmin,
+                                onDeactivateDeviceAdmin = viewModel::deactivateDeviceAdmin,
                                 onBack = { navController.popBackStack() }
                             )
                         }
@@ -749,7 +814,10 @@ private fun FocusBlockAppShell(
                                 onStartAppUpdateDownload = viewModel::startAppUpdateDownload,
                                 onInstallPendingApk = viewModel::installPendingVerifiedApk,
                                 onRequestNotificationPermission = requestNotifications,
-                                onOpenUnknownSourcesSettings = openUnknownSourcesSettings
+                                onOpenUnknownSourcesSettings = openUnknownSourcesSettings,
+                                isBackupBusy = isBackupBusy,
+                                onExportBackup = exportBackupFile,
+                                onImportBackup = importBackupFile
                             )
                         }
                     }
