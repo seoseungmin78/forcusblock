@@ -362,13 +362,35 @@ data class PomodoroStateEntity(
     val focusMinutes: Int = 25,
     val breakMinutes: Int = 5,
     val currentCycle: Int = 1,
-    val totalCycles: Int = 4
+    val totalCycles: Int = 4,
+    val selectedProfileId: Long = -1L,
+    val ruleName: String = "",
+    val rulePackagesCsv: String = "",
+    val ruleListMode: String = AppListMode.BLOCKLIST.name
 ) {
     val parsedPhase: PomodoroPhase
         get() = PomodoroPhase.fromStored(phase)
 
+    val rulePackages: Set<String>
+        get() = rulePackagesCsv
+            .split(",")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+
+    val parsedRuleListMode: AppListMode
+        get() = AppListMode.fromStored(ruleListMode)
+
     fun isCurrentlyRunning(nowMillis: Long = System.currentTimeMillis()): Boolean =
         isActive && phaseEndTimeMillis > nowMillis
+
+    fun isBlockingNow(nowMillis: Long = System.currentTimeMillis()): Boolean =
+        isCurrentlyRunning(nowMillis) &&
+            parsedPhase == PomodoroPhase.FOCUS &&
+            (parsedRuleListMode == AppListMode.ALLOWLIST || rulePackages.isNotEmpty())
+
+    fun displayRuleName(isEnglish: Boolean = false): String =
+        ruleName.ifBlank { if (isEnglish) "Quick Block" else "빠른 차단" }
 }
 
 @Entity(tableName = "context_trigger_config")

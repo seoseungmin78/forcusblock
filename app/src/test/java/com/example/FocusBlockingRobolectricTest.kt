@@ -1297,4 +1297,58 @@ class FocusBlockingRobolectricTest {
         val suggestedName = com.example.service.FocusSettingsBackupManager.buildSuggestedBackupFileName()
         assertTrue(suggestedName.startsWith("FocusBlock_Backup_") && suggestedName.endsWith(".json"))
     }
+
+    @Test(timeout = 15_000)
+    fun pomodoroCustomRule_enforcesSelectedRuleDuringFocusAndPausesDuringBreak() = runBlocking {
+        val now = System.currentTimeMillis()
+        // Quick Block has Instagram, while chosen Pomodoro rule ("공부 모드") blocks YouTube & TikTok
+        app.repository.saveQuickBlockPackages(setOf("com.instagram.android"))
+        app.repository.saveQuickBlockListMode(AppListMode.BLOCKLIST)
+
+        val pomodoroFocus = com.example.service.PomodoroCycleEngine.createStartedState(
+            focusMinutes = 40,
+            breakMinutes = 8,
+            totalCycles = 6,
+            nowMillis = now,
+            selectedProfileId = 99L,
+            ruleName = "공부 모드",
+            rulePackagesCsv = "com.google.android.youtube,com.zhiliaoapp.musically",
+            ruleListMode = AppListMode.BLOCKLIST
+        )
+        app.repository.savePomodoroState(pomodoroFocus)
+
+        // Verify Room v14 persistence of rule & cycle fields
+        val stored = app.repository.getPomodoroStateSnapshot()
+        assertEquals(99L, stored.selectedProfileId)
+        assertEquals("공부 모드", stored.ruleName)
+        assertEquals(6, stored.totalCycles)
+        assertEquals(40, stored.focusMinutes)
+        assertEquals(8, stored.breakMinutes)
+        assertTrue(stored.isBlockingNow(now + 1000L))
+
+        // During FOCUS: YouTube (in Pomodoro rule) must be blocked, Instagram (only in idle Quick Block) must NOT
+        val youtubeBlocked = service.evaluateAndEnforce("com.google.android.youtube")
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("Selected Pomodoro rule package must be blocked during focus", youtubeBlocked)
+        service.overlayManager.dismiss()
+
+        val instaBlocked = service.evaluateAndEnforce("com.instagram.android")
+        assertFalse("Unrelated Quick Block selection must not be overwritten or blocked", instaBlocked)
+
+        // Transition to BREAK: Pomodoro rule must pause blocking while preserving rule fields
+        val toBreak = com.example.service.PomodoroCycleEngine.evaluateStep(
+            stored,
+            now + 40 * 60_000L
+        )
+        assertEquals(com.example.service.PomodoroTransitionKind.ENTERED_BREAK, toBreak.transition)
+        assertEquals("공부 모드", toBreak.nextState.ruleName)
+        assertEquals(6, toBreak.nextState.totalCycles)
+        app.repository.savePomodoroState(toBreak.nextState)
+
+        val youtubeDuringBreak = service.evaluateAndEnforce("com.google.android.youtube")
+        assertFalse("Pomodoro rule must pause during break phase", youtubeDuringBreak)
+
+        // Verify Quick Block selection remained completely untouched
+        assertEquals(setOf("com.instagram.android"), app.repository.getQuickBlockStateSnapshot().selectedPackages)
+    }
 }

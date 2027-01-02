@@ -25,7 +25,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         EarphoneTimerStateEntity::class,
         AppLaunchRoutineEntity::class
     ],
-    version = 13,
+    version = 14,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -289,6 +289,23 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE pomodoro_state ADD COLUMN selectedProfileId INTEGER NOT NULL DEFAULT -1"
+                )
+                db.execSQL(
+                    "ALTER TABLE pomodoro_state ADD COLUMN ruleName TEXT NOT NULL DEFAULT ''"
+                )
+                db.execSQL(
+                    "ALTER TABLE pomodoro_state ADD COLUMN rulePackagesCsv TEXT NOT NULL DEFAULT ''"
+                )
+                db.execSQL(
+                    "ALTER TABLE pomodoro_state ADD COLUMN ruleListMode TEXT NOT NULL DEFAULT 'BLOCKLIST'"
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -308,7 +325,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_9_10,
                         MIGRATION_10_11,
                         MIGRATION_11_12,
-                        MIGRATION_12_13
+                        MIGRATION_12_13,
+                        MIGRATION_13_14
                     )
                     .fallbackToDestructiveMigrationOnDowngrade(true)
                     .build()

@@ -1,5 +1,6 @@
 package com.example.service
 
+import com.example.data.local.AppListMode
 import com.example.data.local.PomodoroPhase
 import com.example.data.local.PomodoroStateEntity
 
@@ -26,7 +27,11 @@ object PomodoroCycleEngine {
         focusMinutes: Int,
         breakMinutes: Int,
         totalCycles: Int,
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        selectedProfileId: Long = -1L,
+        ruleName: String = "",
+        rulePackagesCsv: String = "",
+        ruleListMode: AppListMode = AppListMode.BLOCKLIST
     ): PomodoroStateEntity {
         val cleanFocus = focusMinutes.coerceIn(1, 180)
         val cleanBreak = breakMinutes.coerceIn(1, 60)
@@ -39,7 +44,11 @@ object PomodoroCycleEngine {
             focusMinutes = cleanFocus,
             breakMinutes = cleanBreak,
             currentCycle = 1,
-            totalCycles = cleanCycles
+            totalCycles = cleanCycles,
+            selectedProfileId = selectedProfileId,
+            ruleName = ruleName,
+            rulePackagesCsv = rulePackagesCsv,
+            ruleListMode = ruleListMode.name
         )
     }
 

@@ -129,7 +129,7 @@ fun HomeScreen(
     onToggleWebsiteGuard: (Boolean) -> Unit,
     onOpenThemeSheet: () -> Unit = {},
     onSelectLanguage: (AppLanguage) -> Unit = {},
-    onStartPomodoro: (Int, Int, Int) -> Unit = { _, _, _ -> },
+    onStartPomodoro: (Int, Int, Int, Long) -> Unit = { _, _, _, _ -> },
     onStopPomodoro: () -> Unit = {},
     onActivateEmergencyPass: (String, String, Int) -> Unit = { _, _, _ -> },
     onUpdateEmergencyPassEligiblePackages: (Set<String>) -> Unit = {},

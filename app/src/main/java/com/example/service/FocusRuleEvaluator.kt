@@ -3,6 +3,7 @@ package com.example.service
 import com.example.data.local.AppListMode
 import com.example.data.local.BlockProfileEntity
 import com.example.data.local.BlockTriggerType
+import com.example.data.local.PomodoroStateEntity
 import com.example.data.local.QuickBlockStateEntity
 import java.util.Calendar
 
@@ -26,7 +27,8 @@ object FocusRuleEvaluator {
         todayUsageMillisForPackage: Long,
         nowMillis: Long = System.currentTimeMillis(),
         globalAllowedPackages: Set<String> = emptySet(),
-        emergencyPassExemptPackage: String? = null
+        emergencyPassExemptPackage: String? = null,
+        pomodoro: PomodoroStateEntity? = null
     ): BlockDecision {
         // 0. Highest-priority exemption: Global Always-Allowed apps or active Emergency Pass
         if (packageName in globalAllowedPackages) {
@@ -36,7 +38,27 @@ object FocusRuleEvaluator {
             return BlockDecision(isBlocked = false)
         }
 
-        // 1. Quick Block (supports both BLOCKLIST and ALLOWLIST)
+        // 1. Active Pomodoro Focus Phase (uses the specific rule selected for this Pomodoro)
+        if (pomodoro != null &&
+            pomodoro.isBlockingNow(nowMillis) &&
+            isPackageTargetedByPomodoro(packageName, pomodoro)
+        ) {
+            val remaining = (pomodoro.phaseEndTimeMillis - nowMillis).coerceAtLeast(0L)
+            val ruleLabel = pomodoro.displayRuleName(isEnglish = false)
+            val detail = if (pomodoro.parsedRuleListMode == AppListMode.ALLOWLIST) {
+                "뽀모도로 ${pomodoro.currentCycle}/${pomodoro.totalCycles}세트 · 허용 목록 외 앱입니다"
+            } else {
+                "뽀모도로 ${pomodoro.currentCycle}/${pomodoro.totalCycles}세트 집중 중입니다"
+            }
+            return BlockDecision(
+                isBlocked = true,
+                ruleName = "뽀모도로 · $ruleLabel",
+                detailText = detail,
+                remainingMillis = remaining
+            )
+        }
+
+        // 2. Quick Block (supports both BLOCKLIST and ALLOWLIST)
         if (quickBlock.isCurrentlyRunning(nowMillis) &&
             isPackageTargetedByQuickBlock(packageName, quickBlock)
         ) {
@@ -116,6 +138,16 @@ object FocusRuleEvaluator {
         return when (quickBlock.parsedListMode) {
             AppListMode.BLOCKLIST -> packageName in quickBlock.selectedPackages
             AppListMode.ALLOWLIST -> packageName !in quickBlock.selectedPackages
+        }
+    }
+
+    fun isPackageTargetedByPomodoro(
+        packageName: String,
+        pomodoro: PomodoroStateEntity
+    ): Boolean {
+        return when (pomodoro.parsedRuleListMode) {
+            AppListMode.BLOCKLIST -> packageName in pomodoro.rulePackages
+            AppListMode.ALLOWLIST -> packageName !in pomodoro.rulePackages
         }
     }
 

@@ -1,8 +1,10 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +35,8 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
@@ -46,6 +50,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -55,6 +60,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -67,6 +73,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.local.AppListMode
 import com.example.data.local.ContextTriggerConfigEntity
 import com.example.data.local.PomodoroPhase
 import com.example.data.repository.InstalledAppInfo
@@ -80,37 +87,53 @@ import com.example.ui.i18n.tr
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.viewmodel.FocusUiState
 
-private data class PomodoroPreset(
-    val label: String,
+private data class PomodoroDurationPreset(
     val focusMinutes: Int,
-    val breakMinutes: Int,
-    val cycles: Int
+    val breakMinutes: Int
 )
 
-private val POMODORO_PRESETS = listOf(
-    PomodoroPreset("25/5 · 4세트", 25, 5, 4),
-    PomodoroPreset("50/10 · 2세트", 50, 10, 2),
-    PomodoroPreset("45/10 · 3세트", 45, 10, 3),
-    PomodoroPreset("15/3 · 4세트", 15, 3, 4)
+private val POMODORO_DURATION_PRESETS = listOf(
+    PomodoroDurationPreset(25, 5),
+    PomodoroDurationPreset(50, 10),
+    PomodoroDurationPreset(45, 10),
+    PomodoroDurationPreset(15, 3)
 )
 
 private val CONTEXT_TRIGGER_DURATIONS = listOf(25, 45, 60, 90)
 
 /**
  * Pomodoro Focus -> Break -> Focus cycle card for the Quick Block screen.
+ * Lets the user choose which blocking rule (Quick Block or any saved profile),
+ * focus/break timing (presets or custom), and how many sets (1..12) to run.
  */
 @Composable
 fun PomodoroRoutineCard(
     uiState: FocusUiState,
-    onStartPomodoro: (focusMinutes: Int, breakMinutes: Int, totalCycles: Int) -> Unit,
+    onStartPomodoro: (focusMinutes: Int, breakMinutes: Int, totalCycles: Int, selectedProfileId: Long) -> Unit,
     onStopPomodoro: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var selectedPresetIdx by rememberSaveable { mutableIntStateOf(0) }
+    var focusMinutes by rememberSaveable { mutableIntStateOf(uiState.pomodoro.focusMinutes.coerceIn(5, 120)) }
+    var breakMinutes by rememberSaveable { mutableIntStateOf(uiState.pomodoro.breakMinutes.coerceIn(1, 60)) }
+    var totalCycles by rememberSaveable { mutableIntStateOf(uiState.pomodoro.totalCycles.coerceIn(1, 12)) }
+    var selectedProfileId by rememberSaveable { mutableLongStateOf(uiState.pomodoro.selectedProfileId) }
+    var showCustomDurations by rememberSaveable { mutableStateOf(false) }
+
+    val activeProfile = remember(selectedProfileId, uiState.profiles) {
+        if (selectedProfileId > 0L) uiState.profiles.firstOrNull { it.id == selectedProfileId } else null
+    }
+    val effectiveProfileId = activeProfile?.id ?: -1L
     val isRunning = uiState.isPomodoroRunning
     val phase = uiState.pomodoro.parsedPhase
     val isBreak = isRunning && phase == PomodoroPhase.BREAK
     val isLockedByStrict = uiState.isStrictModeLocked && uiState.strictMode.lockQuickBlock
+    val isEn = isEnglishUi()
+
+    val matchedPresetIdx = remember(focusMinutes, breakMinutes) {
+        POMODORO_DURATION_PRESETS.indexOfFirst {
+            it.focusMinutes == focusMinutes && it.breakMinutes == breakMinutes
+        }
+    }
 
     Card(
         shape = RoundedCornerShape(22.dp),
@@ -152,7 +175,6 @@ fun PomodoroRoutineCard(
                         modifier = Modifier.size(22.dp)
                     )
                 }
-                val isEn = isEnglishUi()
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = if (isRunning) {
@@ -164,20 +186,22 @@ fun PomodoroRoutineCard(
                         fontWeight = FontWeight.SemiBold
                     )
                     if (isRunning) {
+                        val runningRule = uiState.pomodoro.displayRuleName(isEn)
                         Text(
                             text = if (isBreak) {
-                                tr("휴식 중 · 종료 후 자동 차단", "On break · auto-resumes")
+                                tr("휴식 중 · 종료 후 '$runningRule' 자동 차단", "On break · '$runningRule' resumes next")
                             } else {
-                                tr("집중 종료 후 ${uiState.pomodoro.breakMinutes}분 휴식", "${uiState.pomodoro.breakMinutes}m break next")
+                                tr("규칙 · $runningRule · 다음 ${uiState.pomodoro.breakMinutes}분 휴식", "Rule · $runningRule · ${uiState.pomodoro.breakMinutes}m break next")
                             },
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
             }
 
-            val isEn = isEnglishUi()
             if (isRunning) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -195,9 +219,9 @@ fun PomodoroRoutineCard(
                         )
                         Text(
                             text = if (isEn) {
-                                "${uiState.pomodoro.focusMinutes}m focus · ${uiState.pomodoro.breakMinutes}m break"
+                                "${uiState.pomodoro.focusMinutes}m focus · ${uiState.pomodoro.breakMinutes}m break · ${uiState.pomodoro.totalCycles} sets"
                             } else {
-                                "${uiState.pomodoro.focusMinutes}분 집중 · ${uiState.pomodoro.breakMinutes}분 휴식"
+                                "${uiState.pomodoro.focusMinutes}분 집중 · ${uiState.pomodoro.breakMinutes}분 휴식 · ${uiState.pomodoro.totalCycles}세트"
                             },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -207,7 +231,9 @@ fun PomodoroRoutineCard(
                         onClick = onStopPomodoro,
                         enabled = !isLockedByStrict,
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.testTag("pomodoro_stop_button")
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("pomodoro_stop_button")
                     ) {
                         Icon(
                             imageVector = if (isLockedByStrict) Icons.Rounded.Lock else Icons.Rounded.Stop,
@@ -219,80 +245,247 @@ fun PomodoroRoutineCard(
                     }
                 }
             } else {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // 1. Blocking Rule Selector (Quick Block or any saved Profile)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        POMODORO_PRESETS.take(2).forEachIndexed { idx, preset ->
-                            val chipLabel = if (isEn) {
-                                "${preset.focusMinutes}/${preset.breakMinutes} · ${preset.cycles}x"
-                            } else {
-                                preset.label
-                            }
-                            FilterChip(
-                                selected = selectedPresetIdx == idx,
-                                onClick = { selectedPresetIdx = idx },
-                                label = {
-                                    Text(
-                                        text = chipLabel,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("pomodoro_preset_$idx")
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.Shield,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = tr("적용할 차단 규칙", "Blocking Rule"),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        POMODORO_PRESETS.drop(2).forEachIndexed { offset, preset ->
-                            val idx = offset + 2
-                            val chipLabel = if (isEn) {
-                                "${preset.focusMinutes}/${preset.breakMinutes} · ${preset.cycles}x"
+                        val quickCount = uiState.quickBlock.selectedPackages.size
+                        val quickModeTag = if (uiState.quickBlock.parsedListMode == AppListMode.ALLOWLIST) {
+                            tr("허용", "Allow")
+                        } else {
+                            tr("차단", "Block")
+                        }
+                        FilterChip(
+                            selected = effectiveProfileId == -1L,
+                            onClick = { selectedProfileId = -1L },
+                            label = {
+                                Text(
+                                    text = tr("빠른 차단 ($quickModeTag ${quickCount}개)", "Quick Block ($quickModeTag $quickCount)"),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            modifier = Modifier.testTag("pomodoro_rule_quick")
+                        )
+                        uiState.profiles.forEach { profile ->
+                            val count = profile.packageSet.size
+                            val modeTag = if (profile.parsedListMode == AppListMode.ALLOWLIST) {
+                                tr("허용", "Allow")
                             } else {
-                                preset.label
+                                tr("차단", "Block")
                             }
                             FilterChip(
-                                selected = selectedPresetIdx == idx,
-                                onClick = { selectedPresetIdx = idx },
+                                selected = effectiveProfileId == profile.id,
+                                onClick = { selectedProfileId = profile.id },
                                 label = {
                                     Text(
-                                        text = chipLabel,
+                                        text = "${profile.name} ($modeTag $count)",
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("pomodoro_preset_$idx")
+                                modifier = Modifier.testTag("pomodoro_rule_${profile.id}")
                             )
                         }
                     }
                 }
 
-                val activePreset = POMODORO_PRESETS[selectedPresetIdx]
+                // 2. Focus / Break Timing Presets + Custom Toggle
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = tr("집중 / 휴식 시간", "Focus / Break Timing"),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        POMODORO_DURATION_PRESETS.forEachIndexed { idx, preset ->
+                            FilterChip(
+                                selected = !showCustomDurations && matchedPresetIdx == idx,
+                                onClick = {
+                                    focusMinutes = preset.focusMinutes
+                                    breakMinutes = preset.breakMinutes
+                                    showCustomDurations = false
+                                },
+                                label = {
+                                    Text(
+                                        text = "${preset.focusMinutes}/${preset.breakMinutes}",
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontFamily = JetBrainsMonoFamily
+                                        )
+                                    )
+                                },
+                                modifier = Modifier.testTag("pomodoro_preset_$idx")
+                            )
+                        }
+                        FilterChip(
+                            selected = showCustomDurations || matchedPresetIdx == -1,
+                            onClick = { showCustomDurations = !showCustomDurations },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Tune,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = {
+                                Text(tr("직접", "Custom"))
+                            },
+                            modifier = Modifier.testTag("pomodoro_preset_custom")
+                        )
+                    }
+
+                    AnimatedVisibility(visible = showCustomDurations) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                PomodoroStepperRow(
+                                    label = tr("집중 시간", "Focus"),
+                                    valueText = if (isEn) "${focusMinutes}m" else "${focusMinutes}분",
+                                    canDecrease = focusMinutes > 5,
+                                    canIncrease = focusMinutes < 120,
+                                    onDecrease = { focusMinutes = (focusMinutes - 5).coerceAtLeast(5) },
+                                    onIncrease = { focusMinutes = (focusMinutes + 5).coerceAtMost(120) },
+                                    decreaseTag = "pomodoro_focus_decrease",
+                                    increaseTag = "pomodoro_focus_increase"
+                                )
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                )
+                                PomodoroStepperRow(
+                                    label = tr("휴식 시간", "Break"),
+                                    valueText = if (isEn) "${breakMinutes}m" else "${breakMinutes}분",
+                                    canDecrease = breakMinutes > 1,
+                                    canIncrease = breakMinutes < 60,
+                                    onDecrease = {
+                                        val step = if (breakMinutes <= 10) 1 else 5
+                                        breakMinutes = (breakMinutes - step).coerceAtLeast(1)
+                                    },
+                                    onIncrease = {
+                                        val step = if (breakMinutes < 10) 1 else 5
+                                        breakMinutes = (breakMinutes + step).coerceAtMost(60)
+                                    },
+                                    decreaseTag = "pomodoro_break_decrease",
+                                    increaseTag = "pomodoro_break_increase"
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 3. Set Count Selector (1..12 sets) with total session duration preview
+                val totalSessionMinutes = focusMinutes * totalCycles + breakMinutes * (totalCycles - 1).coerceAtLeast(0)
+                val totalDurationLabel = formatDurationLocalized(totalSessionMinutes * 60_000L, isEn)
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = tr("반복 세트", "Sets"),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = tr("총 $totalDurationLabel 소요", "Total $totalDurationLabel"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = { totalCycles = (totalCycles - 1).coerceAtLeast(1) },
+                                enabled = totalCycles > 1,
+                                modifier = Modifier.testTag("pomodoro_sets_decrease")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Remove,
+                                    contentDescription = tr("세트 줄이기", "Decrease sets")
+                                )
+                            }
+                            Text(
+                                text = if (isEn) "$totalCycles" else "${totalCycles}세트",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            IconButton(
+                                onClick = { totalCycles = (totalCycles + 1).coerceAtMost(12) },
+                                enabled = totalCycles < 12,
+                                modifier = Modifier.testTag("pomodoro_sets_increase")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = tr("세트 늘리기", "Increase sets")
+                                )
+                            }
+                        }
+                    }
+                }
+
+                val selectedRuleTitle = activeProfile?.name ?: tr("빠른 차단", "Quick Block")
                 val activeLabel = if (isEn) {
-                    "${activePreset.focusMinutes}/${activePreset.breakMinutes} · ${activePreset.cycles}x"
+                    "$focusMinutes/$breakMinutes · ${totalCycles}x"
                 } else {
-                    activePreset.label
+                    "$focusMinutes/$breakMinutes · ${totalCycles}세트"
                 }
                 Button(
                     onClick = {
                         onStartPomodoro(
-                            activePreset.focusMinutes,
-                            activePreset.breakMinutes,
-                            activePreset.cycles
+                            focusMinutes,
+                            breakMinutes,
+                            totalCycles,
+                            effectiveProfileId
                         )
                     },
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("pomodoro_start_button")
                 ) {
                     Icon(
@@ -302,10 +495,69 @@ fun PomodoroRoutineCard(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = tr("뽀모도로 시작 ($activeLabel)", "Start Pomodoro ($activeLabel)"),
-                        fontWeight = FontWeight.Bold
+                        text = tr(
+                            "$selectedRuleTitle · $activeLabel 시작",
+                            "Start $selectedRuleTitle ($activeLabel)"
+                        ),
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PomodoroStepperRow(
+    label: String,
+    valueText: String,
+    canDecrease: Boolean,
+    canIncrease: Boolean,
+    onDecrease: () -> Unit,
+    onIncrease: () -> Unit,
+    decreaseTag: String,
+    increaseTag: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(
+                onClick = onDecrease,
+                enabled = canDecrease,
+                modifier = Modifier.testTag(decreaseTag)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Remove,
+                    contentDescription = "$label -"
+                )
+            }
+            Text(
+                text = valueText,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontFamily = JetBrainsMonoFamily,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            IconButton(
+                onClick = onIncrease,
+                enabled = canIncrease,
+                modifier = Modifier.testTag(increaseTag)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = "$label +"
+                )
             }
         }
     }

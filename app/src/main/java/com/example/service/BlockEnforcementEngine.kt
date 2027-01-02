@@ -14,6 +14,7 @@ import com.example.MainActivity
 import com.example.data.local.BlockProfileEntity
 import com.example.data.local.BlockTriggerType
 import com.example.data.local.EmergencyPassEntity
+import com.example.data.local.PomodoroStateEntity
 import com.example.data.local.QuickBlockStateEntity
 import com.example.data.local.StrictModeEntity
 import kotlinx.coroutines.Dispatchers
@@ -118,7 +119,8 @@ class BlockEnforcementEngine(private val app: FocusBlockApp) {
             val strict = app.repository.getStrictModeStateSnapshot()
             val webConfig = app.repository.getWebsiteGuardConfigSnapshot()
             val emergencyPass = app.repository.getEmergencyPassStateSnapshot()
-            RuleSnapshot(global.allowedPackages, quick, profiles, strict, webConfig, emergencyPass)
+            val pomodoro = app.repository.getPomodoroStateSnapshot()
+            RuleSnapshot(global.allowedPackages, quick, profiles, strict, webConfig, emergencyPass, pomodoro)
         }
 
         // Anti-bypass guard: block third-party VPN / Proxy / Tor apps while Website Guard anti-bypass is active
@@ -162,12 +164,14 @@ class BlockEnforcementEngine(private val app: FocusBlockApp) {
         if (pkg in snapshot.globalAllowed) return false
         if (snapshot.emergencyPass.isPassActiveFor(pkg, now)) return false
 
+        val isTargetedByPomodoro = snapshot.pomodoro.isBlockingNow(now) &&
+            FocusRuleEvaluator.isPackageTargetedByPomodoro(pkg, snapshot.pomodoro)
         val isTargetedByQuick = snapshot.quickState.isCurrentlyRunning(now) &&
             FocusRuleEvaluator.isPackageTargetedByQuickBlock(pkg, snapshot.quickState)
         val matchingProfiles = snapshot.enabledProfiles.filter {
             FocusRuleEvaluator.isPackageTargetedByProfile(pkg, it)
         }
-        if (!isTargetedByQuick && matchingProfiles.isEmpty()) return false
+        if (!isTargetedByPomodoro && !isTargetedByQuick && matchingProfiles.isEmpty()) return false
 
         val needsUsageCheck = matchingProfiles.any {
             it.parsedTriggerType == BlockTriggerType.DAILY_LIMIT
@@ -191,7 +195,8 @@ class BlockEnforcementEngine(private val app: FocusBlockApp) {
             todayUsageMillisForPackage = todayUsageMs,
             nowMillis = now,
             globalAllowedPackages = snapshot.globalAllowed,
-            emergencyPassExemptPackage = emergencyExemptPkg
+            emergencyPassExemptPackage = emergencyExemptPkg,
+            pomodoro = snapshot.pomodoro
         )
 
         if (!decision.isBlocked) return false
@@ -434,7 +439,8 @@ class BlockEnforcementEngine(private val app: FocusBlockApp) {
         val enabledProfiles: List<BlockProfileEntity>,
         val strictState: StrictModeEntity,
         val webConfig: com.example.data.local.WebsiteGuardConfigEntity,
-        val emergencyPass: EmergencyPassEntity
+        val emergencyPass: EmergencyPassEntity,
+        val pomodoro: PomodoroStateEntity
     )
 
     companion object {

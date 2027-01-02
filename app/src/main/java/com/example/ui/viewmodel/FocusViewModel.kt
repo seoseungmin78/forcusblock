@@ -170,6 +170,7 @@ data class FocusUiState(
 
     val activeRulesCount: Int
         get() = (if (isQuickBlockRunning) 1 else 0) +
+            (if (pomodoro.isBlockingNow(nowMillis)) 1 else 0) +
             profiles.count { FocusRuleEvaluator.isProfileCurrentlyActive(it, nowMillis) } +
             (if (websiteGuardConfig.isEnabled && blockedWebsites.any { it.isEnabled }) 1 else 0)
 
@@ -177,12 +178,15 @@ data class FocusUiState(
         get() = todayUsageList.sumOf { it.foregroundMillis }
 
     /**
-     * Returns true when [pkg] is actively blocked right now by Quick Block or an active Schedule,
-     * excluding global always-allowed apps and any currently active Emergency Pass exemption.
+     * Returns true when [pkg] is actively blocked right now by Pomodoro Focus, Quick Block,
+     * or an active Schedule, excluding global always-allowed apps and any active Emergency Pass.
      */
     fun isPackageCurrentlyBlocked(pkg: String): Boolean {
         if (pkg in globalAllowlist.allowedPackages) return false
         if (emergencyPass.isPassActiveFor(pkg, nowMillis)) return false
+        if (pomodoro.isBlockingNow(nowMillis) && FocusRuleEvaluator.isPackageTargetedByPomodoro(pkg, pomodoro)) {
+            return true
+        }
         if (isQuickBlockRunning && FocusRuleEvaluator.isPackageTargetedByQuickBlock(pkg, quickBlock)) {
             return true
         }
@@ -436,8 +440,9 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
                         repository.savePomodoroState(step.nextState)
                         when (step.transition) {
                             PomodoroTransitionKind.ENTERED_BREAK -> {
-                                repository.stopQuickBlock()
-                                notificationHelper.cancelQuickBlockNotification()
+                                if (!quick.isCurrentlyRunning(now)) {
+                                    notificationHelper.cancelQuickBlockNotification()
+                                }
                                 syncGuardServiceState()
                                 FocusStatusWidgetProvider.requestUpdate(app)
                                 FocusQuickTileService.requestTileRefresh(app)
@@ -448,31 +453,28 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
                             PomodoroTransitionKind.ENTERED_NEXT_FOCUS -> {
                                 val durationMs = step.shouldStartQuickBlockForMillis
                                     ?: (step.nextState.focusMinutes * 60_000L)
-                                repository.startQuickBlock(
-                                    durationMillis = durationMs,
-                                    packages = quick.selectedPackages,
-                                    listMode = quick.parsedListMode
-                                )
                                 val status = usageStatsProvider.checkPermissionStatus()
                                 if (status.usageAccessGranted) {
                                     FocusGuardForegroundService.start(app)
                                 }
                                 val endStr = SimpleDateFormat("HH:mm", Locale.KOREA)
                                     .format(Date(now + durationMs))
+                                val ruleLabel = step.nextState.displayRuleName(isEnglish = false)
                                 notificationHelper.showQuickBlockActive(
-                                    quick.selectedPackages.size,
-                                    quick.parsedListMode,
-                                    "$endStr (뽀모도로 ${step.nextState.currentCycle}/${step.nextState.totalCycles}세트)"
+                                    step.nextState.rulePackages.size,
+                                    step.nextState.parsedRuleListMode,
+                                    "$endStr (뽀모도로 · $ruleLabel ${step.nextState.currentCycle}/${step.nextState.totalCycles}세트)"
                                 )
                                 FocusStatusWidgetProvider.requestUpdate(app)
                                 FocusQuickTileService.requestTileRefresh(app)
                                 snackbarMessage.value =
-                                    "휴식 종료! ${step.nextState.currentCycle}/${step.nextState.totalCycles}세트 집중을 시작합니다."
+                                    "휴식 종료! '$ruleLabel' ${step.nextState.currentCycle}/${step.nextState.totalCycles}세트 집중을 시작합니다."
                             }
 
                             PomodoroTransitionKind.COMPLETED_ALL_CYCLES -> {
-                                repository.stopQuickBlock()
-                                notificationHelper.cancelQuickBlockNotification()
+                                if (!quick.isCurrentlyRunning(now)) {
+                                    notificationHelper.cancelQuickBlockNotification()
+                                }
                                 syncGuardServiceState()
                                 FocusStatusWidgetProvider.requestUpdate(app)
                                 FocusQuickTileService.requestTileRefresh(app)
@@ -516,9 +518,11 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val now = System.currentTimeMillis()
             val quick = repository.getQuickBlockStateSnapshot()
+            val pomodoro = repository.getPomodoroStateSnapshot()
             val enabledProfiles = repository.getEnabledProfiles()
             val webConfig = repository.getWebsiteGuardConfigSnapshot()
             val hasAnyActiveAppRule = quick.isCurrentlyRunning(now) ||
+                pomodoro.isBlockingNow(now) ||
                 enabledProfiles.isNotEmpty() ||
                 (webConfig.isEnabled && webConfig.blockBypassApps)
             val status = usageStatsProvider.checkPermissionStatus()
@@ -1494,7 +1498,12 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Pomodoro Focus/Break Cycle Actions ----
 
-    fun startPomodoro(focusMinutes: Int, breakMinutes: Int, totalCycles: Int) {
+    fun startPomodoro(
+        focusMinutes: Int,
+        breakMinutes: Int,
+        totalCycles: Int,
+        selectedProfileId: Long = -1L
+    ) {
         val status = usageStatsProvider.checkPermissionStatus()
         permissionStatus.value = status
         if (!status.canBlockReliably) {
@@ -1503,10 +1512,19 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val state = uiState.value
-        val mode = state.quickBlock.parsedListMode
-        val packages = state.quickBlock.selectedPackages
+        val selectedProfile = if (selectedProfileId > 0L) {
+            state.profiles.firstOrNull { it.id == selectedProfileId }
+        } else {
+            null
+        }
+        val resolvedProfileId = selectedProfile?.id ?: -1L
+        val resolvedRuleName = selectedProfile?.name?.trim().orEmpty()
+        val mode = selectedProfile?.parsedListMode ?: state.quickBlock.parsedListMode
+        val packages = selectedProfile?.packageSet ?: state.quickBlock.selectedPackages
+        val displayRuleLabel = resolvedRuleName.ifBlank { "빠른 차단" }
+
         if (mode == AppListMode.BLOCKLIST && packages.isEmpty()) {
-            snackbarMessage.value = "먼저 차단할 앱을 1개 이상 선택해 주세요."
+            snackbarMessage.value = "'$displayRuleLabel' 규칙에 차단할 앱이 없습니다. 먼저 앱을 1개 이상 선택해 주세요."
             return
         }
 
@@ -1515,12 +1533,15 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
             focusMinutes = focusMinutes,
             breakMinutes = breakMinutes,
             totalCycles = totalCycles,
-            nowMillis = now
+            nowMillis = now,
+            selectedProfileId = resolvedProfileId,
+            ruleName = resolvedRuleName,
+            rulePackagesCsv = packages.sorted().joinToString(","),
+            ruleListMode = mode
         )
         val focusMs = startedPomodoro.focusMinutes * 60_000L
         viewModelScope.launch {
             repository.savePomodoroState(startedPomodoro)
-            repository.startQuickBlock(focusMs, packages, mode)
             wakeClockTicker()
             if (status.usageAccessGranted) {
                 FocusGuardForegroundService.start(app)
@@ -1531,10 +1552,10 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
             notificationHelper.showQuickBlockActive(
                 packages.size,
                 mode,
-                "$endStr (뽀모도로 1/${startedPomodoro.totalCycles}세트)"
+                "$endStr (뽀모도로 · $displayRuleLabel 1/${startedPomodoro.totalCycles}세트)"
             )
             snackbarMessage.value =
-                "뽀모도로 시작! ${startedPomodoro.focusMinutes}분 집중 · ${startedPomodoro.breakMinutes}분 휴식 × ${startedPomodoro.totalCycles}세트"
+                "뽀모도로 시작 [$displayRuleLabel] · ${startedPomodoro.focusMinutes}분 집중 / ${startedPomodoro.breakMinutes}분 휴식 × ${startedPomodoro.totalCycles}세트"
         }
     }
 
@@ -1546,8 +1567,9 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             repository.savePomodoroState(state.pomodoro.copy(isActive = false, phaseEndTimeMillis = 0L))
-            repository.stopQuickBlock()
-            notificationHelper.cancelQuickBlockNotification()
+            if (!state.isQuickBlockRunning) {
+                notificationHelper.cancelQuickBlockNotification()
+            }
             syncGuardServiceState()
             FocusStatusWidgetProvider.requestUpdate(app)
             FocusQuickTileService.requestTileRefresh(app)
