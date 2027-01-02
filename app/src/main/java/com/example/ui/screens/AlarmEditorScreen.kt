@@ -374,24 +374,26 @@ fun AlarmEditorScreen(
 
                             EditorToggleRow(
                                 title = "이어폰 연결 시에만 소리 울림",
-                                subtitle = "기본값 ON · 끄면 이어폰이 연결되지 않아도 스피커로 소리가 울립니다",
+                                subtitle = "이어폰 연결 시에는 무음·진동 모드 상관없이 이어폰으로만 울립니다",
                                 checked = earphoneOnly,
                                 onCheckedChange = { earphoneOnly = it },
                                 testTag = "alarm_toggle_earphone_only"
                             )
 
-                            EditorToggleRow(
-                                title = "무음 · 진동 모드에서도 소리 울림",
-                                subtitle = "끄면 기기가 무음이나 진동 모드일 때 알람 소리를 울리지 않습니다",
-                                checked = ringInSilentOrVibrate,
-                                onCheckedChange = { ringInSilentOrVibrate = it },
-                                testTag = "alarm_toggle_ring_in_silent"
-                            )
+                            AnimatedVisibility(visible = !earphoneOnly) {
+                                EditorToggleRow(
+                                    title = "무음 · 진동 모드에서도 스피커 소리 울림",
+                                    subtitle = "이어폰 미연결 시 무음·진동 모드에서도 스피커로 울립니다",
+                                    checked = ringInSilentOrVibrate,
+                                    onCheckedChange = { ringInSilentOrVibrate = it },
+                                    testTag = "alarm_toggle_ring_in_silent"
+                                )
+                            }
 
                             AnimatedVisibility(visible = vibrationEnabled && (earphoneOnly || !ringInSilentOrVibrate)) {
                                 EditorToggleRow(
                                     title = "소리가 차단될 때 진동으로 알림",
-                                    subtitle = "이어폰 미연결이나 무음 모드로 소리가 꺼져도 진동만 울립니다",
+                                    subtitle = "이어폰 미연결이나 무음 모드로 스피커 소리가 꺼져도 진동만 울립니다",
                                     checked = vibrateWhenSoundSuppressed,
                                     onCheckedChange = { vibrateWhenSoundSuppressed = it },
                                     testTag = "alarm_toggle_vibrate_when_suppressed"

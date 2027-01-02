@@ -75,28 +75,40 @@ class EarphoneAlarmUnitTest {
     }
 
     @Test
-    fun decisionMatrix_silentAndVibrateMode_respectsRingInSilentToggle() {
-        val mutedInSilent = sampleAlarm(earphoneOnly = true, ringInSilentOrVibrate = false)
-        val allowInSilent = sampleAlarm(earphoneOnly = true, ringInSilentOrVibrate = true)
+    fun decisionMatrix_silentAndVibrateMode_earphoneAlwaysRingsAndSpeakerRespectsToggle() {
+        val earphoneOnlyAlarm = sampleAlarm(earphoneOnly = true, ringInSilentOrVibrate = false)
+        val speakerMutedInSilent = sampleAlarm(earphoneOnly = false, ringInSilentOrVibrate = false)
+        val speakerAllowedInSilent = sampleAlarm(earphoneOnly = false, ringInSilentOrVibrate = true)
 
         for (mode in listOf(RingerModeState.SILENT, RingerModeState.VIBRATE)) {
-            val blocked = EarphoneAlarmDecisionEngine.evaluateAlarmOutput(
-                alarm = mutedInSilent,
+            // Earphone connected: ALWAYS rings through earphones regardless of Silent/Vibrate mode
+            val onEarphone = EarphoneAlarmDecisionEngine.evaluateAlarmOutput(
+                alarm = earphoneOnlyAlarm,
                 isEarphoneConnected = true,
                 ringerMode = mode
             )
-            assertFalse("Sound must be muted in $mode when ringInSilentOrVibrate=false", blocked.shouldPlaySound)
-            assertTrue(blocked.suppressedBySilentOrVibrateMode)
-            assertTrue(blocked.shouldVibrate)
+            assertTrue("Earphone sound must ring in $mode regardless of toggle", onEarphone.shouldPlaySound)
+            assertTrue("Must route exclusively via earphone media stream", onEarphone.useEarphoneOnlyMediaStream)
+            assertFalse(onEarphone.suppressedBySilentOrVibrateMode)
 
-            val allowed = EarphoneAlarmDecisionEngine.evaluateAlarmOutput(
-                alarm = allowInSilent,
-                isEarphoneConnected = true,
+            // Earphone unplugged + speaker allowed: respects ringInSilentOrVibrate toggle
+            val speakerBlocked = EarphoneAlarmDecisionEngine.evaluateAlarmOutput(
+                alarm = speakerMutedInSilent,
+                isEarphoneConnected = false,
                 ringerMode = mode
             )
-            assertTrue("Sound must ring in $mode when ringInSilentOrVibrate=true", allowed.shouldPlaySound)
-            assertTrue("Must still stay earphone-only stream", allowed.useEarphoneOnlyMediaStream)
-            assertFalse(allowed.suppressedBySilentOrVibrateMode)
+            assertFalse("Speaker must be muted in $mode when ringInSilentOrVibrate=false", speakerBlocked.shouldPlaySound)
+            assertTrue(speakerBlocked.suppressedBySilentOrVibrateMode)
+            assertTrue(speakerBlocked.shouldVibrate)
+
+            val speakerAllowed = EarphoneAlarmDecisionEngine.evaluateAlarmOutput(
+                alarm = speakerAllowedInSilent,
+                isEarphoneConnected = false,
+                ringerMode = mode
+            )
+            assertTrue("Speaker must ring in $mode when ringInSilentOrVibrate=true", speakerAllowed.shouldPlaySound)
+            assertFalse("Unplugged speaker uses USAGE_ALARM", speakerAllowed.useEarphoneOnlyMediaStream)
+            assertFalse(speakerAllowed.suppressedBySilentOrVibrateMode)
         }
     }
 
@@ -304,11 +316,12 @@ class EarphoneAlarmUnitTest {
     }
 
     @Test
-    fun liveTransition_ringerModeChangedMidRing_respectsSilentPolicy() {
-        val alarm = sampleAlarm(earphoneOnly = true, ringInSilentOrVibrate = false)
+    fun liveTransition_ringerModeChangedMidRing_earphoneKeepsPlayingAndSpeakerRespectsPolicy() {
+        val earphoneAlarm = sampleAlarm(earphoneOnly = true, ringInSilentOrVibrate = false)
 
-        val mutedMidRing = EarphoneAlarmDecisionEngine.computeLiveRingingTransition(
-            alarm = alarm,
+        // Connected on earphone -> switching to SILENT keeps playing on earphones
+        val keptOnEarphone = EarphoneAlarmDecisionEngine.computeLiveRingingTransition(
+            alarm = earphoneAlarm,
             isEarphoneConnected = true,
             ringerMode = RingerModeState.SILENT,
             isInCall = false,
@@ -317,21 +330,38 @@ class EarphoneAlarmUnitTest {
             wasUsingMediaStream = true,
             wasVibrating = true
         )
-        assertEquals(com.example.service.LiveSoundTransitionAction.STOP_SOUND, mutedMidRing.soundAction)
+        assertEquals(com.example.service.LiveSoundTransitionAction.KEEP, keptOnEarphone.soundAction)
+        assertTrue(keptOnEarphone.nextDecision.shouldPlaySound)
 
-        val unmutedMidRing = EarphoneAlarmDecisionEngine.computeLiveRingingTransition(
-            alarm = alarm,
+        // Unplugged on speaker -> switching to SILENT stops speaker sound when ringInSilentOrVibrate=false
+        val speakerAlarm = sampleAlarm(earphoneOnly = false, ringInSilentOrVibrate = false)
+        val mutedSpeaker = EarphoneAlarmDecisionEngine.computeLiveRingingTransition(
+            alarm = speakerAlarm,
+            isEarphoneConnected = false,
+            ringerMode = RingerModeState.SILENT,
+            isInCall = false,
+            isAudioFocusLost = false,
+            wasSoundPlaying = true,
+            wasUsingMediaStream = false,
+            wasVibrating = true
+        )
+        assertEquals(com.example.service.LiveSoundTransitionAction.STOP_SOUND, mutedSpeaker.soundAction)
+
+        // Unplugged muted in SILENT -> earphone plugged in mid-ring -> immediately starts on earphones
+        val pluggedInWhileSilent = EarphoneAlarmDecisionEngine.computeLiveRingingTransition(
+            alarm = speakerAlarm,
             isEarphoneConnected = true,
-            ringerMode = RingerModeState.NORMAL,
+            ringerMode = RingerModeState.SILENT,
             isInCall = false,
             isAudioFocusLost = false,
             wasSoundPlaying = false,
-            wasUsingMediaStream = true,
+            wasUsingMediaStream = false,
             wasVibrating = true
         )
         assertEquals(
             com.example.service.LiveSoundTransitionAction.START_OR_SWITCH_TO_EARPHONE_MEDIA,
-            unmutedMidRing.soundAction
+            pluggedInWhileSilent.soundAction
         )
+        assertTrue(pluggedInWhileSilent.nextDecision.shouldPlaySound)
     }
 }

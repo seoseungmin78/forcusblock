@@ -66,7 +66,12 @@ object EarphoneAlarmDecisionEngine {
         }
 
         val blockedByUnplugged = alarm.earphoneOnly && !isEarphoneConnected
-        val blockedByRingerMode = ringerMode != RingerModeState.NORMAL && !alarm.ringInSilentOrVibrate
+        // When earphones are connected, alarm audio routes exclusively to earphones (USAGE_MEDIA)
+        // and always plays regardless of Silent or Vibrate mode. The silent/vibrate suppression
+        // toggle applies only when ringing through the phone speaker (unplugged).
+        val blockedByRingerMode = !isEarphoneConnected &&
+            ringerMode != RingerModeState.NORMAL &&
+            !alarm.ringInSilentOrVibrate
         val shouldPlaySound = !blockedByUnplugged && !blockedByRingerMode && alarm.clampedVolumePercent > 0
 
         // CRITICAL: On Android, USAGE_ALARM intentionally plays out of BOTH the phone speaker
@@ -112,7 +117,8 @@ object EarphoneAlarmDecisionEngine {
      * 4) Earphone plugged in while ringing silently (earphoneOnly=true) -> starts sound exclusively on earphones.
      * 5) Earphone unplugged while ringing (earphoneOnly=false) -> switches stream from USAGE_MEDIA to USAGE_ALARM.
      * 6) Earphone plugged in while ringing on speaker (earphoneOnly=false) -> switches stream from USAGE_ALARM to USAGE_MEDIA.
-     * 7) Ringer mode toggled mid-ring -> starts or stops sound according to alarm.ringInSilentOrVibrate.
+     * 7) Ringer mode toggled mid-ring -> affects speaker playback according to alarm.ringInSilentOrVibrate;
+     *    earphone playback always continues regardless of Silent/Vibrate mode.
      */
     fun computeLiveRingingTransition(
         alarm: EarphoneAlarmEntity,
@@ -308,16 +314,12 @@ object EarphoneAlarmDecisionEngine {
     }
 
     fun describeConditionSummary(alarm: EarphoneAlarmEntity): String {
-        val earphonePart = if (alarm.earphoneOnly) {
-            "이어폰 연결 시에만 소리 울림"
+        return if (alarm.earphoneOnly) {
+            "이어폰 연결 시 무음·진동 모드와 무관하게 이어폰으로만 울림 · 미연결 시 소리 차단"
+        } else if (alarm.ringInSilentOrVibrate) {
+            "이어폰 연결 시 이어폰 단독 재생 · 미연결 시 무음·진동에서도 스피커 울림"
         } else {
-            "이어폰 미연결 시 스피커로도 울림"
+            "이어폰 연결 시 무음·진동 무관 단독 재생 · 미연결 시 무음·진동에서는 스피커 끔"
         }
-        val ringerPart = if (alarm.ringInSilentOrVibrate) {
-            "무음·진동 모드에서도 소리 울림"
-        } else {
-            "무음·진동 모드에서는 소리 끔"
-        }
-        return "$earphonePart · $ringerPart"
     }
 }

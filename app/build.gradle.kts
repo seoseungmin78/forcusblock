@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.focusblock.kxzqmv"
     minSdk = 24
     targetSdk = 36
-    versionCode = 31
-    versionName = "2.5.0"
+    versionCode = 32
+    versionName = "2.6.0"
 
     val defaultUpdateMetadataUrl = (project.findProperty("updateMetadataUrl") as String?)
       ?.trim()

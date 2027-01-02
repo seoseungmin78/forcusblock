@@ -726,8 +726,16 @@ private fun EarphoneAlarmCard(
                     }
                 )
                 AlarmInfoBadge(
-                    icon = if (alarm.ringInSilentOrVibrate) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
-                    text = if (alarm.ringInSilentOrVibrate) tr("무음에도 소리", "Sound in silent") else tr("무음 시 소리 끔", "Mute in silent"),
+                    icon = if (alarm.earphoneOnly || alarm.ringInSilentOrVibrate) {
+                        Icons.AutoMirrored.Rounded.VolumeUp
+                    } else {
+                        Icons.AutoMirrored.Rounded.VolumeOff
+                    },
+                    text = when {
+                        alarm.earphoneOnly -> tr("무음·진동 무관", "Ignores silent")
+                        alarm.ringInSilentOrVibrate -> tr("무음에도 스피커", "Speaker in silent")
+                        else -> tr("무음 시 스피커 끔", "Mute speaker in silent")
+                    },
                     containerColor = MaterialTheme.colorScheme.surfaceVariant,
                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant
                 )

@@ -457,27 +457,29 @@ fun EarphoneTimerSection(
 
                 TimerSettingSwitchRow(
                     title = "이어폰 연결 시에만 소리 울림",
-                    subtitle = "이어폰이 빠져 있으면 스피커 소리를 차단합니다",
+                    subtitle = "이어폰 연결 시 무음·진동 모드 상관없이 이어폰으로만 울립니다",
                     checked = timer.earphoneOnly,
                     testTag = "timer_earphone_only_switch",
                     onCheckedChange = { onUpdateTimerPrefs(timer.copy(earphoneOnly = it)) }
                 )
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                if (!timer.earphoneOnly) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
-                TimerSettingSwitchRow(
-                    title = "무음 · 진동 모드에서도 소리 울림",
-                    subtitle = "끄면 무음·진동 모드일 때 소리 대신 진동으로만 알립니다",
-                    checked = timer.ringInSilentOrVibrate,
-                    testTag = "timer_silent_mode_switch",
-                    onCheckedChange = { onUpdateTimerPrefs(timer.copy(ringInSilentOrVibrate = it)) }
-                )
+                    TimerSettingSwitchRow(
+                        title = "무음 · 진동 모드에서도 스피커 소리 울림",
+                        subtitle = "이어폰 미연결 시 무음·진동 모드에서도 스피커로 울립니다",
+                        checked = timer.ringInSilentOrVibrate,
+                        testTag = "timer_silent_mode_switch",
+                        onCheckedChange = { onUpdateTimerPrefs(timer.copy(ringInSilentOrVibrate = it)) }
+                    )
+                }
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
                 TimerSettingSwitchRow(
                     title = "소리 차단 시 진동으로 알림",
-                    subtitle = "이어폰 미연결이나 무음으로 소리가 안 날 때 진동으로 알립니다",
+                    subtitle = "이어폰 미연결이나 무음으로 스피커 소리가 안 날 때 진동으로 알립니다",
                     checked = timer.vibrateWhenSoundSuppressed,
                     testTag = "timer_vibrate_fallback_switch",
                     onCheckedChange = { onUpdateTimerPrefs(timer.copy(vibrateWhenSoundSuppressed = it)) }
