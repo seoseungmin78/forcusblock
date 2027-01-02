@@ -67,6 +67,47 @@ class ConvenienceFeaturesUnitTest {
     }
 
     @Test
+    fun pomodoroCycleEngine_supportsUpTo96SetsAndUnlimitedAllDayRepetition() {
+        val t0 = 1_700_000_000_000L
+
+        // 48 sets (24 hours on 25/5) must NOT be clamped to 12
+        val fullDay48 = PomodoroCycleEngine.createStartedState(
+            focusMinutes = 25,
+            breakMinutes = 5,
+            totalCycles = 48,
+            nowMillis = t0
+        )
+        assertEquals(48, fullDay48.totalCycles)
+        assertFalse(PomodoroCycleEngine.isUnlimited(fullDay48.totalCycles))
+
+        // Unlimited / All-day mode (0) repeats continuously past 12+ cycles without completing
+        var state = PomodoroCycleEngine.createStartedState(
+            focusMinutes = 25,
+            breakMinutes = 5,
+            totalCycles = PomodoroCycleEngine.UNLIMITED_CYCLES,
+            nowMillis = t0
+        )
+        assertEquals(PomodoroCycleEngine.UNLIMITED_CYCLES, state.totalCycles)
+        assertTrue(PomodoroCycleEngine.isUnlimited(state.totalCycles))
+
+        var cursor = t0
+        for (cycle in 1..20) {
+            cursor += 25 * 60_000L
+            val toBreak = PomodoroCycleEngine.evaluateStep(state, cursor)
+            assertEquals(PomodoroTransitionKind.ENTERED_BREAK, toBreak.transition)
+            assertTrue(toBreak.nextState.isActive)
+
+            cursor += 5 * 60_000L
+            val toNext = PomodoroCycleEngine.evaluateStep(toBreak.nextState, cursor)
+            assertEquals(PomodoroTransitionKind.ENTERED_NEXT_FOCUS, toNext.transition)
+            assertEquals(cycle + 1, toNext.nextState.currentCycle)
+            state = toNext.nextState
+        }
+        assertEquals("하루 종일", PomodoroCycleEngine.formatCyclesShort(PomodoroCycleEngine.UNLIMITED_CYCLES, isEnglish = false))
+        assertEquals("21세트 · 하루 종일", PomodoroCycleEngine.formatCycleProgress(state.currentCycle, state.totalCycles, isEnglish = false))
+    }
+
+    @Test
     fun contextTrigger_evaluatesOvernightChargingWindowAndCooldown() {
         val quickBlockReady = QuickBlockStateEntity(
             isActive = false,

@@ -452,8 +452,13 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
                                 syncGuardServiceState()
                                 FocusStatusWidgetProvider.requestUpdate(app)
                                 FocusQuickTileService.requestTileRefresh(app)
+                                val doneCycleText = PomodoroCycleEngine.formatCycleProgress(
+                                    pomodoro.currentCycle,
+                                    pomodoro.totalCycles,
+                                    isEnglish = false
+                                )
                                 snackbarMessage.value =
-                                    "집중 ${pomodoro.currentCycle}/${pomodoro.totalCycles}세트 완료! ${pomodoro.breakMinutes}분 휴식 시작"
+                                    "집중 $doneCycleText 완료! ${pomodoro.breakMinutes}분 휴식 시작"
                             }
 
                             PomodoroTransitionKind.ENTERED_NEXT_FOCUS -> {
@@ -467,15 +472,20 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
                                 val endStr = SimpleDateFormat("HH:mm", Locale.KOREA)
                                     .format(Date(now + durationMs))
                                 val ruleLabel = step.nextState.displayRuleName(isEnglish = false)
+                                val nextCycleText = PomodoroCycleEngine.formatCycleProgress(
+                                    step.nextState.currentCycle,
+                                    step.nextState.totalCycles,
+                                    isEnglish = false
+                                )
                                 notificationHelper.showQuickBlockActive(
                                     step.nextState.rulePackages.size,
                                     step.nextState.parsedRuleListMode,
-                                    "$endStr (뽀모도로 · $ruleLabel ${step.nextState.currentCycle}/${step.nextState.totalCycles}세트)"
+                                    "$endStr (뽀모도로 · $ruleLabel $nextCycleText)"
                                 )
                                 FocusStatusWidgetProvider.requestUpdate(app)
                                 FocusQuickTileService.requestTileRefresh(app)
                                 snackbarMessage.value =
-                                    "휴식 종료! '$ruleLabel' ${step.nextState.currentCycle}/${step.nextState.totalCycles}세트 집중을 시작합니다."
+                                    "휴식 종료! '$ruleLabel' $nextCycleText 집중을 시작합니다."
                             }
 
                             PomodoroTransitionKind.COMPLETED_ALL_CYCLES -> {
@@ -1558,13 +1568,22 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
             FocusStatusWidgetProvider.requestUpdate(app)
             FocusQuickTileService.requestTileRefresh(app)
             val endStr = SimpleDateFormat("HH:mm", Locale.KOREA).format(Date(now + focusMs))
+            val firstCycleText = PomodoroCycleEngine.formatCycleProgress(
+                1,
+                startedPomodoro.totalCycles,
+                isEnglish = false
+            )
+            val totalCyclesLabel = PomodoroCycleEngine.formatCyclesShort(
+                startedPomodoro.totalCycles,
+                isEnglish = false
+            )
             notificationHelper.showQuickBlockActive(
                 packages.size,
                 mode,
-                "$endStr (뽀모도로 · $displayRuleLabel 1/${startedPomodoro.totalCycles}세트)"
+                "$endStr (뽀모도로 · $displayRuleLabel $firstCycleText)"
             )
             snackbarMessage.value =
-                "뽀모도로 시작 [$displayRuleLabel] · ${startedPomodoro.focusMinutes}분 집중 / ${startedPomodoro.breakMinutes}분 휴식 × ${startedPomodoro.totalCycles}세트"
+                "뽀모도로 시작 [$displayRuleLabel] · ${startedPomodoro.focusMinutes}분 집중 / ${startedPomodoro.breakMinutes}분 휴식 · $totalCyclesLabel"
         }
     }
 
@@ -1604,7 +1623,7 @@ class FocusViewModel(application: Application) : AndroidViewModel(application) {
             minute = schedule.minute.coerceIn(0, 59),
             focusMinutes = schedule.focusMinutes.coerceIn(1, 180),
             breakMinutes = schedule.breakMinutes.coerceIn(1, 60),
-            totalCycles = schedule.totalCycles.coerceIn(1, 12),
+            totalCycles = PomodoroCycleEngine.sanitizeCycles(schedule.totalCycles),
             selectedProfileId = matchedProfile?.id ?: -1L,
             ruleName = matchedProfile?.name?.trim().orEmpty()
         )

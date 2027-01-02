@@ -23,6 +23,29 @@ data class PomodoroStepResult(
  */
 object PomodoroCycleEngine {
 
+    /** `0` indicates continuous all-day repetition until manually stopped or replaced. */
+    const val UNLIMITED_CYCLES = 0
+    const val MAX_FINITE_CYCLES = 96
+
+    fun isUnlimited(totalCycles: Int): Boolean = totalCycles <= UNLIMITED_CYCLES
+
+    fun sanitizeCycles(totalCycles: Int): Int =
+        if (totalCycles <= UNLIMITED_CYCLES) UNLIMITED_CYCLES else totalCycles.coerceIn(1, MAX_FINITE_CYCLES)
+
+    fun formatCyclesShort(totalCycles: Int, isEnglish: Boolean = false): String =
+        if (isUnlimited(totalCycles)) {
+            if (isEnglish) "All day" else "하루 종일"
+        } else {
+            if (isEnglish) "${totalCycles}x" else "${totalCycles}세트"
+        }
+
+    fun formatCycleProgress(currentCycle: Int, totalCycles: Int, isEnglish: Boolean = false): String =
+        if (isUnlimited(totalCycles)) {
+            if (isEnglish) "Set $currentCycle · All day" else "${currentCycle}세트 · 하루 종일"
+        } else {
+            if (isEnglish) "$currentCycle/$totalCycles" else "$currentCycle/${totalCycles}세트"
+        }
+
     fun createStartedState(
         focusMinutes: Int,
         breakMinutes: Int,
@@ -35,7 +58,7 @@ object PomodoroCycleEngine {
     ): PomodoroStateEntity {
         val cleanFocus = focusMinutes.coerceIn(1, 180)
         val cleanBreak = breakMinutes.coerceIn(1, 60)
-        val cleanCycles = totalCycles.coerceIn(1, 12)
+        val cleanCycles = sanitizeCycles(totalCycles)
         return PomodoroStateEntity(
             id = 1,
             isActive = true,
@@ -64,9 +87,11 @@ object PomodoroCycleEngine {
             return PomodoroStepResult(current, PomodoroTransitionKind.NONE)
         }
 
+        val unlimited = isUnlimited(current.totalCycles)
+
         return when (current.parsedPhase) {
             PomodoroPhase.FOCUS -> {
-                if (current.currentCycle >= current.totalCycles) {
+                if (!unlimited && current.currentCycle >= current.totalCycles) {
                     PomodoroStepResult(
                         nextState = current.copy(
                             isActive = false,
@@ -91,7 +116,7 @@ object PomodoroCycleEngine {
 
             PomodoroPhase.BREAK -> {
                 val nextCycle = current.currentCycle + 1
-                if (nextCycle > current.totalCycles) {
+                if (!unlimited && nextCycle > current.totalCycles) {
                     PomodoroStepResult(
                         nextState = current.copy(
                             isActive = false,

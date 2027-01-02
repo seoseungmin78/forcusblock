@@ -245,10 +245,11 @@ object PomodoroScheduleScheduler {
         val endStr = SimpleDateFormat("HH:mm", Locale.KOREA)
             .format(Date(started.phaseEndTimeMillis))
         val ruleLabel = schedule.label.ifBlank { started.displayRuleName(isEnglish = false) }
+        val cycleText = PomodoroCycleEngine.formatCycleProgress(1, started.totalCycles, isEnglish = false)
         app.notificationHelper.showQuickBlockActive(
             packages.size,
             mode,
-            "$endStr (자동 뽀모도로 · $ruleLabel 1/${started.totalCycles}세트)"
+            "$endStr (자동 뽀모도로 · $ruleLabel $cycleText)"
         )
         FocusStatusWidgetProvider.requestUpdate(app)
         FocusQuickTileService.requestTileRefresh(app)
@@ -293,10 +294,15 @@ object PomodoroScheduleScheduler {
                 val endStr = SimpleDateFormat("HH:mm", Locale.KOREA)
                     .format(Date(step.nextState.phaseEndTimeMillis))
                 val ruleLabel = step.nextState.displayRuleName(isEnglish = false)
+                val cycleText = PomodoroCycleEngine.formatCycleProgress(
+                    step.nextState.currentCycle,
+                    step.nextState.totalCycles,
+                    isEnglish = false
+                )
                 app.notificationHelper.showQuickBlockActive(
                     step.nextState.rulePackages.size,
                     step.nextState.parsedRuleListMode,
-                    "$endStr (뽀모도로 · $ruleLabel ${step.nextState.currentCycle}/${step.nextState.totalCycles}세트)"
+                    "$endStr (뽀모도로 · $ruleLabel $cycleText)"
                 )
             }
 

@@ -680,7 +680,7 @@ object FocusSettingsBackupManager {
                             daysOfWeekCsv = obj.optString("daysOfWeekCsv", ""),
                             focusMinutes = obj.optInt("focusMinutes", 25).coerceIn(1, 180),
                             breakMinutes = obj.optInt("breakMinutes", 5).coerceIn(1, 60),
-                            totalCycles = obj.optInt("totalCycles", 4).coerceIn(1, 12),
+                            totalCycles = PomodoroCycleEngine.sanitizeCycles(obj.optInt("totalCycles", 4)),
                             selectedProfileId = obj.optLong("selectedProfileId", -1L),
                             ruleName = obj.optString("ruleName", ""),
                             isEnabled = obj.optBoolean("isEnabled", true),

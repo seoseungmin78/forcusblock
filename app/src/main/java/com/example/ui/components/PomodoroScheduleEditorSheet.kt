@@ -71,6 +71,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.AppListMode
 import com.example.data.local.PomodoroScheduleEntity
+import com.example.service.PomodoroCycleEngine
 import com.example.service.PomodoroScheduleScheduler
 import com.example.ui.i18n.formatDurationLocalized
 import com.example.ui.i18n.isEnglishUi
@@ -137,7 +138,7 @@ fun PomodoroScheduleEditorSheet(
         mutableIntStateOf((existing?.breakMinutes ?: defaultBreakMinutes).coerceIn(1, 60))
     }
     var totalCycles by remember(existing?.id) {
-        mutableIntStateOf((existing?.totalCycles ?: defaultTotalCycles).coerceIn(1, 12))
+        mutableIntStateOf(PomodoroCycleEngine.sanitizeCycles(existing?.totalCycles ?: defaultTotalCycles))
     }
     var selectedProfileId by remember(existing?.id) {
         mutableLongStateOf(existing?.selectedProfileId ?: defaultProfileId)
@@ -490,60 +491,113 @@ fun PomodoroScheduleEditorSheet(
                 }
             }
 
-            // Set Count Selector (1..12)
-            val totalSessionMinutes = focusMinutes * totalCycles + breakMinutes * (totalCycles - 1).coerceAtLeast(0)
+            // Set Count Selector (1..96 sets or All Day continuous)
+            val isUnlimited = PomodoroCycleEngine.isUnlimited(totalCycles)
+            val totalSessionMinutes = if (isUnlimited) {
+                0
+            } else {
+                focusMinutes * totalCycles + breakMinutes * (totalCycles - 1).coerceAtLeast(0)
+            }
             val totalDurationLabel = formatDurationLocalized(totalSessionMinutes * 60_000L, isEn)
             Surface(
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = tr("반복 세트", "Sets"),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = tr("총 $totalDurationLabel 소요", "Total $totalDurationLabel"),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = { totalCycles = (totalCycles - 1).coerceAtLeast(1) },
-                            enabled = totalCycles > 1,
-                            modifier = Modifier.testTag("pomodoro_schedule_sets_dec")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Remove,
-                                contentDescription = tr("세트 줄이기", "Decrease sets")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = tr("반복 세트", "Sets"),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (isUnlimited) {
+                                    tr("종료할 때까지 하루 종일 반복", "Repeats all day until stopped")
+                                } else {
+                                    tr("총 $totalDurationLabel 소요", "Total $totalDurationLabel")
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Text(
-                            text = if (isEn) "$totalCycles" else "${totalCycles}세트",
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontFamily = JetBrainsMonoFamily,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        IconButton(
-                            onClick = { totalCycles = (totalCycles + 1).coerceAtMost(12) },
-                            enabled = totalCycles < 12,
-                            modifier = Modifier.testTag("pomodoro_schedule_sets_inc")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Add,
-                                contentDescription = tr("세트 늘리기", "Increase sets")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = {
+                                    totalCycles = if (isUnlimited) {
+                                        24
+                                    } else {
+                                        (totalCycles - 1).coerceAtLeast(1)
+                                    }
+                                },
+                                enabled = isUnlimited || totalCycles > 1,
+                                modifier = Modifier.testTag("pomodoro_schedule_sets_dec")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Remove,
+                                    contentDescription = tr("세트 줄이기", "Decrease sets")
+                                )
+                            }
+                            Text(
+                                text = PomodoroCycleEngine.formatCyclesShort(totalCycles, isEn),
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            IconButton(
+                                onClick = {
+                                    if (!isUnlimited) {
+                                        totalCycles = if (totalCycles >= PomodoroCycleEngine.MAX_FINITE_CYCLES) {
+                                            PomodoroCycleEngine.UNLIMITED_CYCLES
+                                        } else {
+                                            totalCycles + 1
+                                        }
+                                    }
+                                },
+                                enabled = !isUnlimited,
+                                modifier = Modifier.testTag("pomodoro_schedule_sets_inc")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = tr("세트 늘리기", "Increase sets")
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(end = 8.dp)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val setPresets = listOf(4, 8, 16, 24, PomodoroCycleEngine.UNLIMITED_CYCLES)
+                        setPresets.forEach { presetCount ->
+                            val selected = totalCycles == presetCount
+                            FilterChip(
+                                selected = selected,
+                                onClick = { totalCycles = presetCount },
+                                label = {
+                                    Text(
+                                        text = PomodoroCycleEngine.formatCyclesShort(presetCount, isEn),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                },
+                                modifier = Modifier.testTag("pomodoro_schedule_sets_preset_$presetCount")
                             )
                         }
                     }
